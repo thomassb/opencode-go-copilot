@@ -21,6 +21,8 @@ src/
 ├── modelsDev.ts                          # models.dev 目录拉取与查询
 ├── provideModel.ts                       # 模型信息提供函数（目录驱动）
 ├── provider.ts                           # Chat 模型提供商 (核心主文件)
+├── piiSanitizer.ts                       # 出站请求 PII 与密钥脱敏
+├── piiDashboard.ts                       # PII 脱敏事件存储、状态栏与仪表板 Webview
 ├── sessionRouting.ts                     # x-opencode-session 会话 ID 登记/轮换
 ├── provideToken.ts                       # Token 计数函数
 ├── requestUsageLog.ts                    # 每次请求的 token 用量日志字段构建

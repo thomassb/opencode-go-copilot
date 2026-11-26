@@ -37,6 +37,8 @@
 | **超时控制** | 可配置的请求超时时间（默认 10 分钟） |
 | **推理 Base URL 覆盖 (代理)** | 通过 `opencodego.setInferenceBaseUrl` 命令将推理请求（聊天与 Git 提交消息生成）的 Base URL 覆盖为自建代理/网关地址（可观测性、多 Key 路由、压缩等）。命令先在命令框（QuickPick）中显示兼容性要求（协议、路径、模型 ID、请求头必须与官方端点完全一致）与「我已知晓」/「取消」选项，选择「我已知晓」后才进入输入框；留空可清除覆盖。设置写入 machine 作用域的 `opencodego.inferenceBaseUrl`（不随设置同步），仅影响推理请求，用量查询与模型列表仍访问官方地址 |
 | **HTTP 安全检查** | 始终强制校验 Base URL：拒绝非 HTTP 协议；针对 `http:` 协议仅允许 localhost、127.0.0.1、::1、192.168.*、10.*、0.0.0.0 等本地/私有网络地址，远程端点强制使用 HTTPS |
+| **出站请求脱敏** | 默认启用 `opencodego.enablePiiRedaction`，在所有 OpenAI、Responses、Anthropic 与 Gemini 请求序列化前递归移除邮箱、私网 IP、电话、身份证/信用卡格式、Bearer/JWT/私钥及常见 API Key；可通过 `opencodego.piiRedactionReplacement` 更换占位符，并通过 `opencodego.piiRedactionCustomPatterns` 添加自定义正则 |
+| **PII 脱敏仪表板** | 状态栏与 `opencodego.openPiiDashboard` 告警命令展示脱敏请求数、脱敏次数、类别分布及最近事件；事件只记录类别、请求 JSON 路径、模型、API 模式与时间，不保存原始 PII 或脱敏后值 |
 | **立即取消** | 取消请求时通过 `reader.cancel()` 立即中断流式读取，停止后台接收 |
 | **视觉代理配置** | 支持通过设置 `opencodego.visionProxyModel`、`opencodego.visionProxyThinking` 配置图片代理所使用的视觉模型和思考模式。`opencodego.visionProxyThinking` 默认关闭，关闭时内部请求通过 `modelOptions.thinking={ type: false }` / `reasoning_effort="disabled"` 禁用视觉模型思考，最终 OpenAI 兼容请求体发送 `thinking: { type: false }` |
 | **安装欢迎页 (Walkthrough)** | 首次安装且未配置 API Key 时自动打开引导向导，指引用户设置 API Key 和打开语言模型管理器。包含 3 个步骤：设置 API Key、显示模型、高级设置。通过 `onStartupFinished` 激活事件确保在 VS Code 启动后立即检测 |

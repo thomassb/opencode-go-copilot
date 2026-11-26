@@ -26,6 +26,8 @@ import { logger } from "../logger";
 import type { StoredImage } from "../vision/types";
 import { ASK_IMAGE_TOOL_DEF, ASK_WITH_MULTI_IMAGE_TOOL_DEF } from "../vision/types";
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
+import { sanitizePiiPayload } from "../piiSanitizer";
+import { recordPiiRedactions } from "../piiDashboard";
 import { toResponsesVisionToolItems } from "../vision/historyCodec";
 import type { OpenAIFunctionToolDef } from "./openaiTypes";
 import {
@@ -483,6 +485,14 @@ export class ResponsesApi extends CommonApi<ResponsesInputItem, ResponsesRequest
             ...(systemPrompt ? { instructions: systemPrompt } : {}),
         };
         requestBody = this.prepareRequestBody(requestBody, model, undefined);
+        const config = vscode.workspace.getConfiguration();
+        const piiResult = sanitizePiiPayload(requestBody, {
+            enabled: config.get<boolean>("opencodego.enablePiiRedaction", true),
+            replacement: config.get<string>("opencodego.piiRedactionReplacement", "<REDACTED>"),
+            customPatterns: config.get<string[]>("opencodego.piiRedactionCustomPatterns", []),
+        });
+        requestBody = piiResult.value;
+        recordPiiRedactions(model.id, "openai-responses", piiResult.findings, piiResult.redactionCount);
 
         const headers = CommonApi.prepareHeaders(apiKey, "openai-responses", model.headers);
         const url = `${baseUrl.replace(/\/+$/, "")}/responses`;

@@ -61,6 +61,11 @@
 				"title": "%command.openSettings%"
 			},
 			{
+				"command": "opencodego.openPiiDashboard",
+				"category": "OpenCode Go",
+				"title": "Open PII Redaction Dashboard"
+			},
+			{
 				"command": "opencodego.resetSessionRouting",
 				"category": "%commandCategory%",
 				"title": "%command.resetSessionRouting%"
@@ -422,6 +427,24 @@
 					"type": "boolean",
 					"default": true,
 					"description": "%config.enableCommitGeneration.desc%"
+				},
+				"opencodego.enablePiiRedaction": {
+					"type": "boolean",
+					"default": true,
+					"description": "Remove PII and secret-like values from outbound AI requests."
+				},
+				"opencodego.piiRedactionReplacement": {
+					"type": "string",
+					"default": "<REDACTED>",
+					"description": "Replacement text used for redacted request values."
+				},
+				"opencodego.piiRedactionCustomPatterns": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"description": "Additional JavaScript regular expressions to redact from outbound request content."
 				}
 			}
 		}
@@ -435,7 +458,7 @@
 	"scripts": {
 		"vscode:prepublish": "npm run compile",
 		"compile": "tsc -p ./",
-		"test": "npm run compile && node scripts/test-api-mode.mjs && node scripts/test-thinking-param.mjs && node scripts/test-anthropic-thinking-signature.mjs && node scripts/test-responses-api.mjs && node scripts/test-google-api.mjs && node scripts/test-vision-history.mjs && node scripts/test-anthropic-tool-result-merge.mjs && node scripts/test-base-url.mjs && node scripts/test-control-plane-base.mjs && node scripts/test-store-data-uri.mjs && node scripts/test-request-usage-log.mjs && node scripts/test-model-context-window.mjs && node scripts/test-provider-model-contract.mjs && node scripts/test-temperature-preset.mjs",
+		"test": "npm run compile && node scripts/test-api-mode.mjs && node scripts/test-thinking-param.mjs && node scripts/test-anthropic-thinking-signature.mjs && node scripts/test-responses-api.mjs && node scripts/test-google-api.mjs && node scripts/test-vision-history.mjs && node scripts/test-anthropic-tool-result-merge.mjs && node scripts/test-base-url.mjs && node scripts/test-control-plane-base.mjs && node scripts/test-store-data-uri.mjs && node scripts/test-request-usage-log.mjs && node scripts/test-model-context-window.mjs && node scripts/test-provider-model-contract.mjs && node scripts/test-temperature-preset.mjs && node scripts/test-pii-redaction.mjs",
 		"test:api-mode": "npm run compile && node scripts/test-api-mode.mjs",
 		"test:thinking-param": "npm run compile && node scripts/test-thinking-param.mjs",
 		"test:anthropic-thinking-signature": "npm run compile && node scripts/test-anthropic-thinking-signature.mjs",
@@ -448,6 +471,7 @@
 		"test:request-usage-log": "npm run compile && node scripts/test-request-usage-log.mjs",
 		"test:model-context-window": "npm run compile && node scripts/test-model-context-window.mjs",
 		"test:temperature-preset": "npm run compile && node scripts/test-temperature-preset.mjs",
+		"test:pii-redaction": "npm run compile && node scripts/test-pii-redaction.mjs",
 		"lint": "eslint",
 		"watch": "tsc -watch -p ./",
 		"build": "npx @vscode/vsce package -o extension.vsix",

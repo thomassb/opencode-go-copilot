@@ -38,6 +38,8 @@ import type { StoredImage } from "../vision/types";
 import { ASK_IMAGE_TOOL_NAME, ASK_IMAGE_TOOL_DEF, ASK_WITH_MULTI_IMAGE_TOOL_NAME, ASK_WITH_MULTI_IMAGE_TOOL_DEF } from "../vision/types";
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
 import { toOpenAIVisionToolMessages, type VisionToolHistoryEntry } from "../vision/historyCodec";
+import { sanitizePiiPayload } from "../piiSanitizer";
+import { recordPiiRedactions } from "../piiDashboard";
 
 export class OpenaiApi extends CommonApi<OpenAIChatMessage, Record<string, unknown>> {
     constructor(modelId: string) {
@@ -697,6 +699,14 @@ export class OpenaiApi extends CommonApi<OpenAIChatMessage, Record<string, unkno
             stream: true,
         };
         requestBody = this.prepareRequestBody(requestBody, model, undefined);
+        const config = vscode.workspace.getConfiguration();
+        const piiResult = sanitizePiiPayload(requestBody, {
+            enabled: config.get<boolean>("opencodego.enablePiiRedaction", true),
+            replacement: config.get<string>("opencodego.piiRedactionReplacement", "<REDACTED>"),
+            customPatterns: config.get<string[]>("opencodego.piiRedactionCustomPatterns", []),
+        });
+        requestBody = piiResult.value;
+        recordPiiRedactions(model.id, "openai", piiResult.findings, piiResult.redactionCount);
 
         const headers = CommonApi.prepareHeaders(apiKey, model.apiMode ?? "openai", model.headers);
 

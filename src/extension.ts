@@ -11,6 +11,7 @@ import { TokenizerManager } from "./tokenizer/tokenizerManager";
 import { prepareLanguageModelChatInformation, resetAutoDiscoveryState } from "./provideModel";
 import { initSessionRouting, resetSessionRouting } from "./sessionRouting";
 import { validateBaseUrl } from "./utils";
+import { initPiiDashboard, openPiiDashboard } from "./piiDashboard";
 
 // ---- Walkthrough / Welcome constants ----
 
@@ -29,6 +30,7 @@ export function activate(context: vscode.ExtensionContext) {
     TokenizerManager.initialize(context.extensionPath);
 
     const tokenCountStatusBarItem: vscode.StatusBarItem = initStatusBar(context, context.secrets);
+    initPiiDashboard(context);
     const provider = new OpenCodeGoChatModelProvider(context.secrets, tokenCountStatusBarItem);
 
     // Restore the persisted session ID registry (3-day TTL) before any
@@ -40,6 +42,9 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Management command to configure API key
     context.subscriptions.push(
+        vscode.commands.registerCommand("opencodego.openPiiDashboard", async () => {
+            await openPiiDashboard(context);
+        }),
         vscode.commands.registerCommand("opencodego.setApiKey", async () => {
             const existing = await context.secrets.get("opencodego.apiKey");
             const apiKey = await vscode.window.showInputBox({
