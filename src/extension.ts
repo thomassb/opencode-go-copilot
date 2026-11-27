@@ -12,6 +12,8 @@ import { prepareLanguageModelChatInformation, resetAutoDiscoveryState } from "./
 import { initSessionRouting, resetSessionRouting } from "./sessionRouting";
 import { validateBaseUrl } from "./utils";
 import { initPiiDashboard, openPiiDashboard } from "./piiDashboard";
+import { initSecretFileWatching } from "./secretFiles";
+import { openSecretFilesMonitor } from "./secretFilesView";
 
 // ---- Walkthrough / Welcome constants ----
 
@@ -31,6 +33,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     const tokenCountStatusBarItem: vscode.StatusBarItem = initStatusBar(context, context.secrets);
     initPiiDashboard(context);
+    initSecretFileWatching(context);
     const provider = new OpenCodeGoChatModelProvider(context.secrets, tokenCountStatusBarItem);
 
     // Restore the persisted session ID registry (3-day TTL) before any
@@ -44,6 +47,9 @@ export function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(
         vscode.commands.registerCommand("piiaiproxy.openPiiDashboard", async () => {
             await openPiiDashboard(context);
+        }),
+        vscode.commands.registerCommand("piiaiproxy.openSecretFiles", async () => {
+            await openSecretFilesMonitor(context);
         }),
         vscode.commands.registerCommand("piiaiproxy.setApiKey", async () => {
             const existing = await context.secrets.get("piiaiproxy.apiKey");

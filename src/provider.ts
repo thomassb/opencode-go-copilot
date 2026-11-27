@@ -47,6 +47,7 @@ import type { VisionToolHistoryEntry } from "./vision/historyCodec";
 import { logger } from "./logger";
 import { l10n } from "./localize";
 import { redactOutboundRequestPayload } from "./piiRedaction";
+import { deriveOpeningMessage, getRequestOrigin, type RequestOrigin } from "./requestOrigin";
 
 /**
  * Native Copilot Token Indicator
@@ -125,10 +126,22 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
     ) { }
 
     /**
-     * Sanitize sensitive values from an outbound provider payload.
+     * Sanitise sensitive values from an outbound provider payload.
      */
-    private _sanitizeRequestPayload<T>(payload: T, modelId: string, apiMode: string): T {
-        return redactOutboundRequestPayload(payload, { modelId, apiMode });
+    private _sanitizeRequestPayload<T>(
+        payload: T,
+        modelId: string,
+        apiMode: string,
+        origin?: RequestOrigin,
+        openingMessage?: string
+    ): T {
+        return redactOutboundRequestPayload(payload, {
+            modelId,
+            apiMode,
+            project: origin?.project,
+            projectPath: origin?.projectPath,
+            openingMessage,
+        });
     }
 
     /**
@@ -269,6 +282,8 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             // Resolve the conversation's session ID early so it can be traced
             // in request logs (see sessionRouting.ts).
             const session = resolveSessionId(model.id, messages);
+            const origin = getRequestOrigin();
+            const openingMessage = deriveOpeningMessage(messages);
             logger.info("request.start", {
                 modelId: model.id,
                 messageCount: messages.length,
@@ -277,6 +292,10 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                 baseUrlOverride: Boolean(baseUrlOverride),
                 sessionId: session.sessionId,
                 sessionRegistered: session.registered,
+                project: origin.project,
+                projectPath: origin.projectPath,
+                workspaceFolders: origin.workspaceFolders,
+                openingMessage,
             });
 
             // Prepare model configuration
@@ -379,7 +398,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
 
                 let requestBody: GoogleRequestBody = { contents: googleContents };
                 requestBody = googleApi.prepareRequestBody(requestBody, um, options);
-                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "google");
+                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "google", origin, openingMessage);
 
                 // Gemini puts the model in the path and uses a method suffix.
                 const modelPath = encodeURIComponent(um?.id ?? model.id);
@@ -423,6 +442,8 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     baseUrl: BASE_URL,
                     dispatchFetch: dispatchFetch,
                     requestHeaders: requestHeaders,
+                    origin: origin,
+                    openingMessage: openingMessage,
                     retryConfig: retryConfig,
                     abortController: abortController,
                     trackingProgress: trackingProgress,
@@ -454,7 +475,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     stream: true,
                 };
                 requestBody = anthropicApi.prepareRequestBody(requestBody, um, options);
-                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "anthropic");
+                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "anthropic", origin, openingMessage);
 
                 // Build Anthropic messages endpoint URL
                 const normalizedBaseUrl = BASE_URL.replace(/\/+$/, "");
@@ -503,6 +524,8 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     baseUrl: BASE_URL,
                     dispatchFetch: dispatchFetch,
                     requestHeaders: requestHeaders,
+                    origin: origin,
+                    openingMessage: openingMessage,
                     retryConfig: retryConfig,
                     abortController: abortController,
                     trackingProgress: trackingProgress,
@@ -532,7 +555,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     store: false,
                 };
                 requestBody = responsesApi.prepareRequestBody(requestBody, um, options);
-                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "openai-responses");
+                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "openai-responses", origin, openingMessage);
 
                 const url = `${BASE_URL.replace(/\/+$/, "")}/responses`;
                 logger.debug("request.body", { url, requestBody });
@@ -574,6 +597,8 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     baseUrl: BASE_URL,
                     dispatchFetch: dispatchFetch,
                     requestHeaders: requestHeaders,
+                    origin: origin,
+                    openingMessage: openingMessage,
                     retryConfig: retryConfig,
                     abortController: abortController,
                     trackingProgress: trackingProgress,
@@ -607,7 +632,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                 };
 
                 requestBody = openaiApi.prepareRequestBody(requestBody, um, options);
-                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "openai");
+                requestBody = this._sanitizeRequestPayload(requestBody, um?.id ?? model.id, "openai", origin, openingMessage);
 
                 // Send chat request with retry
                 const url = `${BASE_URL.replace(/\/+$/, "")}/chat/completions`;
@@ -654,6 +679,8 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     baseUrl: BASE_URL,
                     dispatchFetch: dispatchFetch,
                     requestHeaders: requestHeaders,
+                    origin: origin,
+                    openingMessage: openingMessage,
                     retryConfig: retryConfig,
                     abortController: abortController,
                     trackingProgress: trackingProgress,
@@ -811,6 +838,8 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
         baseUrl: string;
         dispatchFetch: typeof fetch;
         requestHeaders: Record<string, string>;
+        origin?: RequestOrigin;
+        openingMessage?: string;
         retryConfig: ReturnType<typeof createRetryConfig>;
         abortController: AbortController;
         trackingProgress: Progress<LanguageModelResponsePart>;
@@ -1024,7 +1053,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     const googleApi = api as GoogleApi;
                     let body: GoogleRequestBody = { contents: currentMessages as GoogleContent[] };
                     body = googleApi.prepareRequestBody(body, params.um, params.options);
-                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "google");
+                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "google", params.origin, params.openingMessage);
 
                     const modelPath = encodeURIComponent(params.um?.id ?? params.model.id);
                     const url = `${params.baseUrl.replace(/\/+$/, "")}/models/${modelPath}:streamGenerateContent?alt=sse`;
@@ -1118,7 +1147,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     if (hasLocalImages) {
                         body.tool_choice = { type: "auto" };
                     }
-                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "anthropic");
+                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "anthropic", params.origin, params.openingMessage);
 
                     const normalizedUrl = params.baseUrl.replace(/\/+$/, "");
                     const url = normalizedUrl.endsWith("/v1")
@@ -1166,7 +1195,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                         store: false,
                     };
                     body = responsesApi.prepareRequestBody(body, params.um, params.options);
-                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "openai-responses");
+                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "openai-responses", params.origin, params.openingMessage);
 
                     const url = `${params.baseUrl.replace(/\/+$/, "")}/responses`;
                     const response = await this._sendWithSessionFallback(async () => executeWithRetry(async () => {
@@ -1265,7 +1294,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     if (hasLocalImages) {
                         body.tool_choice = "auto";
                     }
-                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "openai");
+                    body = this._sanitizeRequestPayload(body, params.um?.id ?? params.model.id, "openai", params.origin, params.openingMessage);
 
                     const url = `${params.baseUrl.replace(/\/+$/, "")}/chat/completions`;
                     const response = await this._sendWithSessionFallback(async () => executeWithRetry(async () => {

@@ -24,6 +24,9 @@ src/
 ├── piiSanitizer.ts                       # 出站请求 PII 与密钥脱敏
 ├── piiDashboard.ts                       # PII 脱敏事件存储、状态栏与仪表板 Webview
 ├── piiRedaction.ts                       # 出站请求脱敏入口（配置读取、日志与仪表板记录）
+├── secretFiles.ts                        # 密钥文件（.env/JSON/PHP 等）取值与已知值匹配
+├── secretFilesView.ts                    # 密钥文件监控状态栏与 Webview（添加文件/刷新）
+├── requestOrigin.ts                      # 请求来源（工作区项目、路径与开场消息）提取
 ├── sessionRouting.ts                     # x-opencode-session 会话 ID 登记/轮换
 ├── provideToken.ts                       # Token 计数函数
 ├── requestUsageLog.ts                    # 每次请求的 token 用量日志字段构建
@@ -82,9 +85,12 @@ src/
 | `utils.ts` | ~570 | 工具函数（重试、角色映射、Base URL 覆盖/校验、OpenAI Chat/Responses 工具格式转换等） |
 | `statusBar.ts` | ~350 | 状态栏创建、更新、累计计数器、最近请求吞吐（tok/s）与 Go 用量轮询、tooltip 区块渲染 |
 | `logger.ts` | ~55 | 日志输出 (LogOutputChannel) |
-| `piiSanitizer.ts` | ~160 | 出站请求脱敏纯函数：递归遍历载荷，替换私钥/JWT/Bearer/API Key/认证字段/邮箱/电话/SSN/信用卡/私网 IP 与自定义正则；返回脱敏结果、次数与发现明细 |
-| `piiDashboard.ts` | ~170 | PII 脱敏事件存储（`globalState`，上限 500 条）、状态栏计数与 `piiaiproxy.openPiiDashboard` Webview；只记录类别/路径/模型/API 模式/时间，不保存原始值 |
-| `piiRedaction.ts` | ~50 | 出站请求脱敏唯一入口：读取配置、调用 `piiSanitizer`、记录 `request.piiScan`（debug）与 `request.piiRedacted`（info）日志，并写入仪表板 |
+| `piiSanitizer.ts` | ~240 | 出站请求脱敏纯函数：递归遍历载荷，替换私钥/JWT/Bearer/API Key/认证字段/邮箱/电话/SSN/信用卡/私网 IP 与自定义正则；返回脱敏结果、次数与发现明细（含掩码样例 `sample` 与上下文片段 `contexts`） |
+| `piiDashboard.ts` | ~280 | PII 脱敏事件存储（`workspaceState`，按工作区隔离，上限 100 条 / 1 MB，含脱敏后请求体快照与占位符）、状态栏计数与 `piiaiproxy.openPiiDashboard` Webview；按请求分组、可展开查看每处脱敏与高亮的完整脱敏消息，展开状态在新事件到达后保持，不保存原始值 |
+| `piiRedaction.ts` | ~90 | 出站请求脱敏唯一入口：读取配置、调用 `piiSanitizer`、记录 `request.piiScan`（debug）与 `request.piiRedacted`（info）日志，并把发现、占位符、开场消息与脱敏后请求体快照写入仪表板 |
+| `requestOrigin.ts` | ~90 | 请求来源提取：`getRequestOrigin()` 读取工作区名/路径/多根目录，`deriveOpeningMessage()` 以首条 user 消息作为开场消息并先经 PII 脱敏、折叠空白、截断 80 字符 |
+| `secretFiles.ts` | ~290 | 密钥文件支持：按 `piiaiproxy.piiRedactionSecretFiles`（默认 `.env`、`.env.*`）读取工作区文件，解析 env 风格行、PHP 赋值与 JSON 叶子值，过滤短值与常见非密钥值，维护已知密钥值快照供出站脱敏使用；激活/保存/配置变更时刷新，60 秒 TTL 兜底 |
+| `secretFilesView.ts` | ~170 | 密钥文件监控：`piiaiproxy.openSecretFiles` 命令与 PII 仪表板 **Secret files…** 按钮打开的 Webview，列出已加载文件、值数量与刷新时间，支持“Add files…”“Refresh now”“Open settings” |
 | `localize.ts` | ~140 | 中英文国际化（含 `low/medium/high/xhigh/max` 思考强度标签、Base URL 代理设置文案） |
 | `versionManager.ts` | ~35 | 扩展版本信息（使用正确扩展 ID `pii-protect.pii-ai-proxy-copilot`） |
 | `openai/openaiApi.ts` | ~613 | OpenAI 格式 API 实现 (消息转换/请求构建/流式处理/图片代理) |
@@ -1314,44 +1320,140 @@ Git 提交消息生成用的文本流：构造 contents + systemInstruction，PO
 
 #### `interface PiiRedactionOptions`
 
-脱敏选项：`enabled`（总开关）、`replacement`（占位符，默认 `<REDACTED>`）、`customPatterns`（用户自定义正则数组）。
+脱敏选项：`enabled`（总开关）、`replacement`（占位符，默认 `<REDACTED>`）、`customPatterns`（用户自定义正则数组）、`knownSecrets`（可选，来自密钥文件的字面值数组；出现即整体替换）。
 
 #### `type PiiCategory`
 
-脱敏类别：`api_key` | `authentication` | `private_key` | `jwt` | `email` | `phone` | `ssn` | `payment_card` | `private_ip` | `secret` | `custom`。
+脱敏类别：`api_key` | `authentication` | `private_key` | `jwt` | `email` | `phone` | `ssn` | `payment_card` | `private_ip` | `secret` | `file_secret` | `custom`。
 
 #### `interface PiiFinding`
 
-单条脱敏发现：`category`（类别）、`path`（请求 JSON 路径；直接文本内容为空串）、`count`（命中次数）。
+单条脱敏发现：`category`（类别）、`path`（请求 JSON 路径；直接文本内容为空串）、`count`（命中次数）、`sample`（可选，掩码样例：保留首尾少量字符与 `@`/`.`/`-` 等分隔符，其余折叠为 `*`，用于判断命中是否真实）、`contexts`（可选，最多 2 条、每条最多 160 字符的上下文片段）、`messageExcerpt`（可选，包含该命中的完整值文本，命中已替换为占位符；超过 600 字符时以首个命中为中心截取并加省略号，用于查看 PII 在消息中的位置）。所有字段都不保存原始值。
 
 #### `interface PiiSanitizationResult<T>`
 
-脱敏结果：`value`（脱敏后的载荷）、`redactionCount`（总脱敏次数）、`findings`（发现明细）。
+脱敏结果：`value`（脱敏后的载荷）、`redactionCount`（总脱敏次数）、`findings`（发现明细）、`privateKeyDetected`（是否在载荷中出现过 PEM 私钥头，即使该值先被密钥文件规则替换、私钥块缺少结尾或脱敏总开关关闭，也会置为 `true`，供上层触发私钥告警）。
+
+#### `containsPrivateKeyHeader(text): boolean`
+
+判断文本是否包含任意 PEM 私钥头（`-----BEGIN … PRIVATE KEY-----`，覆盖 `RSA`/`EC`/`OPENSSH`/`DSA`/`ENCRYPTED` 前缀以及 `PGP PRIVATE KEY BLOCK`）。只看头部，不要求存在 `-----END`，因此被截断的私钥同样能被发现。
 
 #### `sanitizePiiPayload<T>(input, options): PiiSanitizationResult<T>`
 
-递归遍历字符串、数组与对象：字符串经内部 `redactString()` 依次替换私钥块、JWT、Bearer 令牌、常见 API Key、`key: value` 形式的认证字段、邮箱、电话、SSN、信用卡与私网 IPv4，最后应用 `options.customPatterns`；敏感键名（`apiKey`/`authorization`/`password`/`token` 等，见 `isSensitiveKey()`）的非空字符串值整体替换为占位符。`options.enabled` 为 `false` 时原样返回且不产生发现。由 `scripts/test-pii-redaction.mjs` 覆盖内置类别、敏感键与自定义正则。
+递归遍历字符串、数组与对象：字符串先替换密钥文件中的已知值（`file_secret`，任意位置整体替换，样例仅显示掩码与长度），再经内部 `redactString()` 依次替换私钥块、JWT、Bearer 令牌、常见 API Key、`key: value` 形式的认证字段、邮箱、电话、SSN、信用卡与私网 IPv4，最后应用 `options.customPatterns`；认证字段规则只替换“像凭据”的值（`isCredentialAssignment()`/`isCredentialValue()`）：裸关键字（`apiKey`、`password`）跳过类型标注（`string`、`string | undefined`、`string[]`、`Record<…>`）与引用（`process.env.OPENAI_API_KEY`、`this.config.token`），避免把 `apiKey: string` 这类源码改成 `apiKey: <REDACTED>`；带前缀的限定名（`DB_PASSWORD`、`OPENAI_API_KEY`、`AWS_SECRET_ACCESS_KEY`，即环境变量/配置文件写法）被视为真实配置值，任何非空值都会被脱敏（包括 `letmein` 这类无数字的单词），而 `MAX_RETRIES`/`TOKEN_COUNT`/`password_hash` 等非凭据名不受影响；；Bearer 规则要求方案后为 ≥16 字符且含数字/符号（或 ≥32 字符）的值，避免把 “JWT Flow” 这类描述误判，`Authorization: Bearer` 等方案词本身不脱敏；邮箱规则跳过 RFC 2606/6761 保留域名（`example.com/org/net`、`.test`、`.invalid`、`.localhost`）；信用卡规则先用 `\b(?:\d[- ]*?){13,19}\b` 定位 13-19 位数字串，再由 `isPaymentCard()` 校验：剥离分隔符后必须为 13-19 位、不以 `0` 开头、非全同数字，且通过 Luhn 校验（`passesLuhn()`），因此哈希、ID、时间戳、占位符与文件名中的数字串不会被误报。敏感键名（`apiKey`/`authorization`/`password`/`token` 等，见 `isSensitiveKey()`）的非空字符串值整体替换为占位符。每条发现附带 `sample` 掩码样例（由 `maskMatch()` 生成）、最多 2 条 `contexts` 上下文片段（由 `buildContexts()` 从脱敏后的字符串截取）以及 `messageExcerpt` 全文摘录（由 `buildExcerpt()` 生成：不超过 600 字符时保留完整消息，超长时以首个命中为中心截取并加省略号），便于在仪表板中定位命中位置。私钥规则覆盖全部 PEM 私钥标签（`PRIVATE KEY`、`RSA`/`EC`/`OPENSSH`/`DSA`/`ENCRYPTED PRIVATE KEY`、`PGP PRIVATE KEY BLOCK`），完整块整体替换；只有头部没有 `-----END` 时从头部替换到文本末尾，宁可多删也不放行；同时 `containsPrivateKeyHeader()` 在替换前检查原文本，命中即把 `privateKeyDetected` 置为 `true`（敏感键名分支也会检查其值）。`options.enabled` 为 `false` 时原样返回且不产生发现，但仍会通过 `JSON.stringify` 做一次私钥头检测，保证告警不被开关静默。由 `scripts/test-pii-redaction.mjs` 覆盖内置类别、敏感键、自定义正则、掩码样例、上下文片段、摘录窗口、Luhn 门控与私钥告警。
 
 ### 2.33 `src/piiDashboard.ts`
 
 #### `initPiiDashboard(context): vscode.StatusBarItem`
 
-从 `globalState`（键 `piiaiproxy.piiRedactionEvents`）恢复最近 500 条事件，创建右侧 PII 状态栏条目（命令 `piiaiproxy.openPiiDashboard`）并显示累计脱敏次数。
+从 `workspaceState`（键 `piiaiproxy.piiRedactionEvents`，按工作区隔离）恢复最近 100 条事件，创建右侧 PII 状态栏条目（命令 `piiaiproxy.openPiiDashboard`）并显示累计脱敏次数；悬停提示同时列出脱敏汇总与密钥文件数量（如 `2 secret files, 14 monitored values`，未配置时显示 `No secret files monitored`）。历史中存在 `privateKeyDetected` 事件时进入告警态：状态栏追加 `$(alert)`、背景改用 `statusBarItem.errorBackground`，tooltip 增加私钥告警行，直到清空历史或该事件被淘汰。同时订阅 `onSecretFilesChanged`，刷新状态栏 tooltip 并把计数推送到已打开的仪表板。随后清空早期版本写在 `globalState` 中的同名键，避免全局历史残留。
 
-#### `recordPiiRedactions(modelId, apiMode, findings, redactionCount): void`
+#### `buildPiiBodyPreview(value): string | undefined`
 
-`redactionCount > 0` 且存在发现时追加事件（时间、模型、API 模式、次数、发现明细），裁剪到上限、刷新状态栏、异步持久化，并向已打开的仪表板推送更新。
+把已脱敏的请求载荷序列化为 JSON 快照：内联 `data:...;base64,` 图片替换为 `<omitted>`，超过 2000 字符时截断并追加 `… (truncated)`，序列化失败时返回 `undefined`。只用于展示，不包含原始值。
+
+#### `recordPiiRedactions(modelId, apiMode, findings, redactionCount, meta?): void`
+
+`redactionCount > 0` 且存在发现时追加事件：时间、模型、API 模式、次数、发现明细，以及 `PiiRedactionMeta` 中的可选字段（脱敏后请求体快照、占位符、`openingMessage`、`privateKeyDetected`）。随后裁剪到 100 条上限并按 1 MB 总字节预算（`trimToBudget()`）淘汰最旧事件、刷新状态栏、异步持久化，并向已打开的仪表板推送更新。
 
 #### `openPiiDashboard(context): Promise<void>`
 
-创建（或聚焦）PII 脱敏仪表板 Webview，展示受影响请求数、脱敏次数、类别数与最近事件表格，支持清空历史（`clear` 消息）。
+创建（或聚焦）PII 脱敏仪表板 Webview：汇总受影响请求数、脱敏次数与类别数，并按请求分组列出可展开的行。历史含私钥事件时顶部显示红色告警横幅（时间 + 已脱敏说明），对应请求行的脱敏次数旁显示 `PRIVATE KEY` 标记。摘要行显示时间、API 模式、模型、脱敏次数与开场消息（悬停显示类别；旧事件回退读取 `sessionTitle`）；展开后显示该请求的每处脱敏（类别、请求路径、掩码样例、次数）以及该处的完整脱敏消息（`messageExcerpt`，命中用 `<mark>` 高亮）和已脱敏的请求体快照。展开状态按 `timestamp|apiMode|modelId` 记录在 `openRequests` 中，新请求到达重新渲染后仍保持展开；滚动位置同时保留，事件列表未变化时跳过重绘。支持清空历史（`clear` 消息），清空后状态栏告警态一并解除。
 
 ### 2.34 `src/piiRedaction.ts`
 
 #### `interface PiiRedactionContext`
 
-脱敏上下文：`modelId` 与 `apiMode`（`openai` / `openai-responses` / `anthropic` / `google`）。
+脱敏上下文：`modelId`、`apiMode`（`openai` / `openai-responses` / `anthropic` / `google`），以及可选的 `project`、`projectPath`（写入日志）与 `openingMessage`（写入日志与仪表板）。
 
 #### `redactOutboundRequestPayload<T>(payload, context): T`
 
-出站请求脱敏唯一入口：聊天主请求、视觉代理轮次与四种 API 的 Git 提交消息生成均复用。读取 `piiaiproxy.enablePiiRedaction` / `piiaiproxy.piiRedactionReplacement` / `piiaiproxy.piiRedactionCustomPatterns` 后调用 `sanitizePiiPayload()`；每次尝试记录 `request.piiScan`（debug，含 `modelId`/`apiMode`/`enabled`/`redactionCount`/`findings`），命中时记录 `request.piiRedacted`（info，同字段）并调用 `recordPiiRedactions()` 更新仪表板与状态栏；未命中时不写仪表板事件。
+出站请求脱敏唯一入口：聊天主请求、视觉代理轮次与四种 API 的 Git 提交消息生成均复用。读取 `piiaiproxy.enablePiiRedaction` / `piiaiproxy.piiRedactionReplacement` / `piiaiproxy.piiRedactionCustomPatterns` 与 `getKnownSecretValues()` 后调用 `sanitizePiiPayload()`；每次尝试记录 `request.piiScan`（debug，含 `project`/`openingMessage`/`modelId`/`apiMode`/`enabled`/`redactionCount`/`findings`，`findings[].sample` 为掩码样例、`findings[].contexts` 为上下文片段、`findings[].messageExcerpt` 为脱敏后的全文摘录），命中时记录 `request.piiRedacted`（info，同字段）并调用 `recordPiiRedactions()`，把发现、占位符、开场消息与 `buildPiiBodyPreview()` 生成的脱敏后请求体快照写入仪表板与状态栏；未命中时不写仪表板事件。
+
+`sanitizePiiPayload()` 返回 `privateKeyDetected` 时触发**私钥告警**：每次都记录 `request.piiPrivateKey`（error，只含 modelId/apiMode/project/openingMessage，绝不含密钥内容），并弹出带 **Open PII Dashboard** 按钮的错误通知（最多每分钟一次，避免刷屏）；`privateKeyDetected` 同时写入仪表板事件，使状态栏与仪表板转为告警态。
+
+### 2.35 `src/secretFiles.ts`
+
+#### `DEFAULT_SECRET_FILE_GLOBS` / `SECRET_FILE_SETTING`
+
+默认条目（`.env`、`.env.*`）与设置键 `piiaiproxy.piiRedactionSecretFiles`。条目按原文使用，**不会**自动扩展为 `**\/`，因此激活与定时扫描的开销保持很低；需要递归时由用户显式写 `**\/.env`。设置为空数组即关闭该功能。
+
+#### `interface SecretFileEntry` / `parseSecretFileEntry(entry): SecretFileEntry`
+
+把配置条目分类：含 glob 字符（`*`、`?`、`[…]`、`{…}`）按 glob 使用；含路径分隔符或为绝对路径（`C:\…`、`/…`、`file:`）视为直接文件路径；其余裸名字（`.env`、`secrets.php`）仍按 glob 原文交给 `workspace.findFiles()`。仅直接路径会额外做一次 `stat` 判断存在性，不产生任何目录遍历。
+
+#### `interface SecretFileSearchEntry` / `getSecretFileSearches(): readonly SecretFileSearchEntry[]`
+
+上次刷新中每个条目的诊断信息：`entry`（配置原文）、`resolved`（实际搜索的 glob 或路径）、`matches`（匹配文件数）。监控面板用它回答“到底在哪里找”。
+
+#### `getSecretFileRoots(): string[]`
+
+当前工作区文件夹路径列表，供监控面板显示相对条目的解析基准；无工作区时为空数组。
+
+#### `parseSecretValues(content, fileName?): string[]`
+
+纯函数解析：`.json` 文件取所有字符串叶子；PHP 风格赋值（`$name = '…'`、`define('NAME', '…')`、`const NAME = '…'`、`'key' => '…'`）取其中的字符串字面量；其他文件按 `KEY=value` / `key: value` 行解析，支持 `export` 前缀、单双引号包裹与行尾 `#` 注释。PHP 行中非字面量右值（函数调用、数组、变量）不会被当成值。连接字符串 URL 中的用户信息密码会额外单独收集，便于在别处复用时同样命中。过滤规则：长度 6-512、跳过空值、`$` 引用与 `<…>` 占位符、纯数字，以及 `true`/`false`/`development`/`production`/`localhost` 等常见非密钥值。
+
+#### `getConfiguredSecretFileGlobs(): string[]`
+
+返回当前设置中的条目列表（已 trim、去空）。
+
+#### `addSecretFileEntries(entries): Promise<string[]>`
+
+把新条目合并进设置（有工作区时写入 Workspace 作用域，否则 Global），随后强制刷新并返回更新后的列表。
+
+#### `addSecretFileGlobs(globs): Promise<string[]>`
+
+`addSecretFileEntries()` 的 glob 别名，供监控面板的 **Add pattern…** 使用。
+
+#### `addSecretFilePaths(paths): Promise<string[]>`
+
+供 **Add files…** 文件选择器使用：位于工作区内的文件转为工作区相对路径（`/` 分隔，便于跨机器复用），工作区外的文件保留绝对路径，再交给 `addSecretFileEntries()`。
+
+#### `getSecretFileStatuses(): readonly SecretFileStatus[]`
+
+每个文件的加载结果：`path`（工作区相对路径）、`valueCount`、可选 `error`。显式路径不存在时追加 `{ path: 配置原文, error: "not found" }`，不会中断整次刷新。只含元数据，绝不含值。
+
+#### `getSecretFilesLastRefresh(): number`
+
+上次成功刷新的时间戳（毫秒，0 表示从未加载）。
+
+#### `onSecretFilesChanged(listener): { dispose(): void }`
+
+订阅刷新完成事件（监控面板用它更新状态栏与 Webview）。
+
+#### `getKnownSecretValues(): readonly string[]`
+
+返回当前快照（同步）。未加载或未配置时为空数组。
+
+#### `refreshKnownSecretValues(force?): Promise<void>`
+
+逐条解析设置条目并读取文件（glob 交给 `workspace.findFiles()`，直接路径 `stat` 后读取；始终排除 `node_modules`；最多 20 个文件、500 个值）重建快照；60 秒 TTL，`force` 可跳过。若有刷新正在进行，`force` 会等待其结束再重新读取，因此监控面板的 **Refresh now** 不会静默失效。调试日志 `request.piiScan` 记录每条条目的解析结果与匹配数、文件数与值数量，绝不记录值本身。
+
+#### `maybeRefreshKnownSecretValues(): void`
+
+同步路径（每次出站脱敏）调用的 fire-and-forget 刷新；快照过期时后台重载。
+
+#### `initSecretFileWatching(context): void`
+
+激活时加载一次，并监听文件保存、工作区变化与设置变更后强制刷新。
+
+### 2.36 `src/secretFilesView.ts`
+
+#### `openSecretFilesMonitor(context): Promise<void>`
+
+打开（或聚焦）Secret File Monitor Webview。入口有两处：PII 脱敏仪表板中的 **Secret files…** 按钮，以及 `piiaiproxy.openSecretFiles` 命令（命令面板 `OpenCodeGo: Open Secret File Monitor`）；不再单独占用状态栏条目。面板显示监控文件数、值数量、上次刷新时间，以及 “Where we look” 区块：工作区文件夹、每个条目的配置原文、实际解析结果与匹配文件数（无匹配或路径不存在都会显示 0 / `not found`）。每个文件列出相对路径、值数量与加载状态（错误信息）。按钮为 **Add files…**（系统文件选择器，多选，经 `addSecretFilePaths()` 写入设置）、**Add pattern…**（输入逗号分隔的 glob，经 `addSecretFileGlobs()` 写入）、**Refresh now** 与 **Open settings**；订阅 `onSecretFilesChanged` 以便后台刷新后自动更新。面板只展示文件名/计数/时间，绝不含密钥值。
+
+### 2.37 `src/requestOrigin.ts`
+
+#### `interface RequestOrigin`
+
+请求来源：`project`（工作区或文件夹名）、`projectPath`（主工作区文件夹路径）、`workspaceFolders`（多根工作区的全部路径；非工作区窗口为空数组）。
+
+#### `getRequestOrigin(): RequestOrigin`
+
+读取 `vscode.workspace.name`（回退到首个文件夹名）与 `workspaceFolders` 的 `uri.fsPath`。Provider 在 `request.start` 中记录 `project`/`projectPath`/`workspaceFolders`，并把这些字段传给脱敏上下文用于日志（仪表板按工作区隔离，不再记录项目字段）。
+
+#### `deriveOpeningMessage(messages): string | undefined`
+
+VS Code 不向 Chat Provider 暴露会话标题或会话 ID（`ProvideLanguageModelChatResponseOptions` 只有 `modelOptions`/`tools`/`toolMode`，`LanguageModelChatRequestMessage` 只有 `role`/`content`/`name`；Chat 视图里的标题由 Copilot 自己的会话存储生成，Provider 读不到），因此这里取会话中首条 user 消息作为**开场消息**标签，而非可见标题：拼接其文本 part，交给 `sanitizePiiPayload()` 按当前 PII 配置脱敏，折叠连续空白并截断到 80 字符（超出时补省略号）。无 user 消息或文本为空时返回 `undefined`。标签始终是脱敏后的文本，不会把原始 PII 写入日志或仪表板；需要精确定位会话时使用 `request.start` 中的 `sessionId`。

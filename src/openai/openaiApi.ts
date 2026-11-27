@@ -39,6 +39,7 @@ import { ASK_IMAGE_TOOL_NAME, ASK_IMAGE_TOOL_DEF, ASK_WITH_MULTI_IMAGE_TOOL_NAME
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
 import { toOpenAIVisionToolMessages, type VisionToolHistoryEntry } from "../vision/historyCodec";
 import { redactOutboundRequestPayload } from "../piiRedaction";
+import { getRequestOrigin } from "../requestOrigin";
 
 export class OpenaiApi extends CommonApi<OpenAIChatMessage, Record<string, unknown>> {
     constructor(modelId: string) {
@@ -698,7 +699,7 @@ export class OpenaiApi extends CommonApi<OpenAIChatMessage, Record<string, unkno
             stream: true,
         };
         requestBody = this.prepareRequestBody(requestBody, model, undefined);
-        requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "openai" });
+        requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "openai", project: getRequestOrigin().project });
 
         const headers = CommonApi.prepareHeaders(apiKey, model.apiMode ?? "openai", model.headers);
 

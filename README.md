@@ -4,21 +4,17 @@
 
 An extension that brings the models provided by [OpenCode Go](https://opencode.ai/go) into VS Code's integrated agent (e.g. Copilot Chat).
 
-将 [OpenCode Go](https://opencode.ai/go) 提供的模型接入 VS Code 集成 Agent（例如 Copilot Chat）的扩展。
-
 > Fork build: this extension uses its own ID `pii-protect.pii-ai-proxy-copilot`, so it installs alongside the upstream `OnesoftQwQ.opencode-go-copilot-provider` extension.
 
 ![Screenshot](/assets/screenshots/language_models.png)
 
 </div>
 
-## Disclaimer / 声明
+## Disclaimer
 
 This is not affiliated with, officially maintained by, or endorsed by OpenCode or Anomaly.
 
-本扩展与 OpenCode 官方或 Anomaly 无关，也未获得其官方维护或认可。
-
-## Installation / 安装
+## Installation
 
 Build and install this fork locally:
 
@@ -30,17 +26,7 @@ code --install-extension extension.vsix
 
 The packaged extension ID is `pii-protect.pii-ai-proxy-copilot`, so it can coexist with the upstream Marketplace extension.
 
-本地构建并安装：
-
-```bash
-npm install
-npm run build
-code --install-extension extension.vsix
-```
-
-打包后的扩展 ID 为 `pii-protect.pii-ai-proxy-copilot`，可与上游 Marketplace 版本共存。
-
-## Usage / 使用
+## Usage
 
 <ol>
   <li>Set API Key: <code>Ctrl+Shift+P</code> → <code>OpenCodeGo: Set OpenCode Go API Key</code></li>
@@ -49,26 +35,13 @@ code --install-extension extension.vsix
   <li>Start chatting</li>
 </ol>
 
-<ol>
-  <li>设置 API Key：<code>Ctrl+Shift+P</code> → <code>OpenCodeGo: 设置 OpenCode Go API 密钥</code></li>
-  <li>显示模型：在模型选择器中点击设置图标 → 语言模型 面板 → 将需要使用的模型显示</li>
-  <li>选择模型：在 Copilot Chat 底部模型选择器中选择 "OpenCode Go PII AI Proxy" 下的模型</li>
-  <li>开始对话</li>
-</ol>
-
-## Features / 功能
+## Features
 
 Once the extension is installed and configured, the status bar shows your plan usage and the token usage of the current request.
 
-插件安装并配置后，你的状态栏将会显示套餐用量以及当前请求 Token 用量。
-
 You can click the magic wand icon in the Source Control panel to generate commit messages for the current workspace changes. The default model is `deepseek-v4-flash`.
 
-你可以在源代码管理面板中点击魔棒图标，为当前工作区更改生成 Commit 信息。默认使用模型为 `deepseek-v4-flash`。
-
 More features:
-
-更多功能：
 
 <ul>
   <li>Switchable model temperature presets</li>
@@ -77,34 +50,46 @@ More features:
   <li>Proxy/gateway support for inference requests (advanced)</li>
 </ul>
 
-<ul>
-  <li>可切换的模型温度预设</li>
-  <li>为纯文本模型提供扩展视觉理解</li>
-  <li>基于 models.dev 的模型目录与自动发现</li>
-  <li>支持通过代理/网关转发推理请求（高级）</li>
-</ul>
-
 See [ADVANCED_FEATURES.md](/ADVANCED_FEATURES.md) for an introduction and usage guide to these features.
 
-这些功能的介绍以及使用教程可见 [ADVANCED_FEATURES.md](/ADVANCED_FEATURES.md)
+## PII protection
 
-## Configuration / 配置
+Outbound requests are redacted before they leave your machine. This is enabled by default (`piiaiproxy.enablePiiRedaction`) and covers:
+
+- Email addresses on real domains, phone numbers, SSNs, payment cards (Luhn-checked) and private IP addresses.
+- Bearer, JWTs, private keys and common API-key formats (`sk-…`, `ghp_…`, `AKIA…`).
+- Credential assignments such as `DB_PASSWORD=…`, `apiKey: "<value>"` or `Authorization: Bearer <token>`, while leaving type annotations (`apiKey: string,`) and references (`process.env.API_KEY`) untouched so source code is not rewritten.
+
+Every scan is logged (`request.piiScan` at debug level, `request.piiRedacted` at info) and hits appear in the **PII Redaction Dashboard** — the shield icon in the status bar, or `OpenCodeGo: Open PII Redaction Dashboard`. Hovering the shield shows the redaction summary and how many secret files and values are being monitored. Requests are grouped per call; expanding one shows where each hit sat inside its message (highlighted), the masked match and the redacted request body. History is stored per workspace, and no original value is ever saved.
+
+Private keys get a louder treatment: any PEM header (`PRIVATE KEY`, `RSA`, `EC`, `OPENSSH`, `DSA`, `ENCRYPTED` or `PGP PRIVATE KEY BLOCK`) is redacted — including a truncated block with no footer — logged at error level and raised as an error notification, and the shield turns red until you clear the history. Redaction-off does not silence the alarm.
+
+### Secret files
+
+List the files that hold your real secrets in `piiaiproxy.piiRedactionSecretFiles` (defaults to `.env` and `.env.*`). Entries are used as written: a name or glob such as `.env`, `.env.*` or `config/*.json` goes to VS Code's file search, while a path such as `config/secrets.php` (workspace-relative) or `C:\app\.env` (absolute) is read directly — pick files with **Add files…** to avoid typing paths. Patterns are deliberately not widened to `**/` so the startup and periodic scans stay cheap. Values are read from env-style lines, PHP assignments (`$key = '…'`, `define()`, `const`, `'key' => '…'`) and JSON leaves, then redacted **wherever they appear** in a request — so a token from `.env` is caught even when it turns up in unrelated prose or a tool result.
+
+Click the shield icon in the status bar to open the **PII Redaction Dashboard**, then use **Secret files…** to see monitored files, value counts and the last refresh. **Add files…** opens a file picker (a picked file inside the workspace is stored workspace-relative), **Add pattern…** accepts globs, and the panel lists every entry with the resolved search and its match count so you can see exactly where it looked (the same panel is available as `OpenCodeGo: Open Secret File Monitor`). The monitor, logs and dashboard show only file names and counts — never values. Monitor your real `.env` rather than `.env.example`: example files contain placeholders, which give the matcher nothing to find.
+
+### What's new in 1.17.0
+
+- **Private-key alarm** — a PEM private key in an outbound request is redacted, logged at error level and surfaced as an error notification, a red shield and a dashboard banner. Truncated blocks and keys already matched by a secret file trigger it too, and turning redaction off does not silence it.
+- **Pick secret files directly** — **Add files…** now opens a file picker and stores workspace-relative paths, so nested files are reachable without widening the scan; **Add pattern…** keeps the glob route for `.env.*`-style entries.
+- **“Where we look” diagnostics** — the monitor lists every entry, what it resolved to and how many files it matched, and a configured path that does not exist is reported as `not found` instead of disappearing.
+- **Shield tooltip** — the hover now reports monitored secret-file and value counts next to the redaction summary.
+
+## Configuration
 
 All available settings are documented in [CONFIG.md](CONFIG.md).
 
-全部可用配置见 [CONFIG.md](CONFIG.md)。
-
-## Build / 编译
+## Build
 
 ```bash
 npm install
 npm run compile
-npm test           # runs the test scripts / 运行测试脚本
-npm run build      # packages extension.vsix / 打包为 extension.vsix
+npm test           # runs the test scripts
+npm run build      # packages extension.vsix
 ```
 
-## License / 协议
+## Licence
 
 MIT License. This project references code from [oai-compatible-copilot](https://github.com/JohnnyZ93/oai-compatible-copilot).
-
-MIT License。本项目参考了 [oai-compatible-copilot](https://github.com/JohnnyZ93/oai-compatible-copilot) 的代码。

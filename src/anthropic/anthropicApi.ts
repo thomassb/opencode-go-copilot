@@ -26,6 +26,7 @@ import { CommonApi } from "../commonApi";
 import { logger } from "../logger";
 import type { StoredImage } from "../vision/types";
 import { redactOutboundRequestPayload } from "../piiRedaction";
+import { getRequestOrigin } from "../requestOrigin";
 import { ASK_IMAGE_TOOL_DEF, ASK_WITH_MULTI_IMAGE_TOOL_DEF } from "../vision/types";
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
 import { toAnthropicVisionToolMessages, type VisionToolHistoryEntry } from "../vision/historyCodec";
@@ -776,7 +777,7 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 			stream: true,
 		};
 		requestBody = this.prepareRequestBody(requestBody, model, undefined);
-		requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "anthropic" });
+		requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "anthropic", project: getRequestOrigin().project });
 
 		const headers = CommonApi.prepareHeaders(apiKey, model.apiMode ?? "openai", model.headers);
 

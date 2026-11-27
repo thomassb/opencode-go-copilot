@@ -27,6 +27,7 @@ import type { StoredImage } from "../vision/types";
 import { ASK_IMAGE_TOOL_DEF, ASK_WITH_MULTI_IMAGE_TOOL_DEF } from "../vision/types";
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
 import { redactOutboundRequestPayload } from "../piiRedaction";
+import { getRequestOrigin } from "../requestOrigin";
 import { toResponsesVisionToolItems } from "../vision/historyCodec";
 import type { OpenAIFunctionToolDef } from "./openaiTypes";
 import {
@@ -484,7 +485,7 @@ export class ResponsesApi extends CommonApi<ResponsesInputItem, ResponsesRequest
             ...(systemPrompt ? { instructions: systemPrompt } : {}),
         };
         requestBody = this.prepareRequestBody(requestBody, model, undefined);
-        requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "openai-responses" });
+        requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "openai-responses", project: getRequestOrigin().project });
 
         const headers = CommonApi.prepareHeaders(apiKey, "openai-responses", model.headers);
         const url = `${baseUrl.replace(/\/+$/, "")}/responses`;

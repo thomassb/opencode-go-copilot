@@ -24,7 +24,7 @@
 	"bugs": {
 		"url": "https://github.com/thomassb/opencode-go-copilot/issues"
 	},
-	"version": "1.15.2",
+	"version": "1.17.0",
 	"engines": {
 		"vscode": "^1.116.0"
 	},
@@ -64,6 +64,11 @@
 				"command": "piiaiproxy.openPiiDashboard",
 				"category": "%commandCategory%",
 				"title": "Open PII Redaction Dashboard"
+			},
+			{
+				"command": "piiaiproxy.openSecretFiles",
+				"category": "%commandCategory%",
+				"title": "Open Secret File Monitor"
 			},
 			{
 				"command": "piiaiproxy.resetSessionRouting",
@@ -445,6 +450,17 @@
 					},
 					"default": [],
 					"description": "Additional JavaScript regular expressions to redact from outbound request content."
+				},
+				"piiaiproxy.piiRedactionSecretFiles": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [
+						".env",
+						".env.*"
+					],
+					"description": "Files whose values must never leave the machine. Entries are used as written: a name or glob such as .env or config/*.json goes to VS Code's file search, while a path such as config/secrets.php (workspace-relative) or C:\\app\\.env (absolute) is read directly. Patterns are not widened to **/ so scans stay cheap. Values from .env-style lines and JSON leaves are redacted wherever they appear in outbound requests. Set to an empty array to disable."
 				}
 			}
 		}

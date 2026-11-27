@@ -19,6 +19,7 @@ import {
 } from "../vision/types";
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
 import { redactOutboundRequestPayload } from "../piiRedaction";
+import { getRequestOrigin } from "../requestOrigin";
 import { toGoogleVisionToolMessages, type VisionToolHistoryEntry } from "../vision/historyCodec";
 import {
     convertToolsToOpenAI,
@@ -603,7 +604,7 @@ export class GoogleApi extends CommonApi<GoogleContent, GoogleRequestBody> {
             requestBody.systemInstruction = { parts: [{ text: systemPrompt }] };
         }
         requestBody = this.prepareRequestBody(requestBody, model, undefined);
-        requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "google" });
+        requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "google", project: getRequestOrigin().project });
 
         const headers = CommonApi.prepareHeaders(apiKey, model.apiMode ?? "google", model.headers);
         const modelPath = encodeURIComponent(model.id);
