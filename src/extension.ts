@@ -16,10 +16,10 @@ import { initPiiDashboard, openPiiDashboard } from "./piiDashboard";
 // ---- Walkthrough / Welcome constants ----
 
 /** memento key tracking whether the welcome walkthrough has been shown. */
-const WELCOME_SHOWN_KEY = "opencodego.welcomeShown";
+const WELCOME_SHOWN_KEY = "piiaiproxy.welcomeShown";
 
 /** Walkthrough contribution ID (publisher.extension#walkthroughId). */
-const WALKTHROUGH_ID = "OnesoftQwQ.opencode-go-copilot-provider#opencodeGoGettingStarted";
+const WALKTHROUGH_ID = "pii-protect.pii-ai-proxy-copilot#opencodeGoGettingStarted";
 
 export function activate(context: vscode.ExtensionContext) {
     // Initialize logger
@@ -38,15 +38,15 @@ export function activate(context: vscode.ExtensionContext) {
     initSessionRouting(context.globalState);
 
     // Register the OpenCode Go provider under the vendor id used in package.json
-    vscode.lm.registerLanguageModelChatProvider("opencodego", provider);
+    vscode.lm.registerLanguageModelChatProvider("piiaiproxy", provider);
 
     // Management command to configure API key
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.openPiiDashboard", async () => {
+        vscode.commands.registerCommand("piiaiproxy.openPiiDashboard", async () => {
             await openPiiDashboard(context);
         }),
-        vscode.commands.registerCommand("opencodego.setApiKey", async () => {
-            const existing = await context.secrets.get("opencodego.apiKey");
+        vscode.commands.registerCommand("piiaiproxy.setApiKey", async () => {
+            const existing = await context.secrets.get("piiaiproxy.apiKey");
             const apiKey = await vscode.window.showInputBox({
                 title: l10n("OpenCode Go Provider API Key"),
                 prompt: existing ? l10n("Update your OpenCode Go API key") : l10n("Enter your OpenCode Go API key"),
@@ -58,18 +58,18 @@ export function activate(context: vscode.ExtensionContext) {
                 return; // user canceled
             }
             if (!apiKey.trim()) {
-                await context.secrets.delete("opencodego.apiKey");
+                await context.secrets.delete("piiaiproxy.apiKey");
                 vscode.window.showInformationMessage(l10n("OpenCode Go API key cleared."));
                 return;
             }
-            await context.secrets.store("opencodego.apiKey", apiKey.trim());
+            await context.secrets.store("piiaiproxy.apiKey", apiKey.trim());
             vscode.window.showInformationMessage(l10n("OpenCode Go API key saved."));
         })
     );
 
     // manually trigger model list update command
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.updateModelList", async () => {
+        vscode.commands.registerCommand("piiaiproxy.updateModelList", async () => {
             try {
                 // dummy silent option, not used
                 resetAutoDiscoveryState();
@@ -85,8 +85,8 @@ export function activate(context: vscode.ExtensionContext) {
     // Command to check / refresh the OpenCode Go plan usage.
     // Also bound to clicking the status bar item (see statusBar.ts).
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.checkUsage", async () => {
-            const apiKey = await context.secrets.get("opencodego.apiKey");
+        vscode.commands.registerCommand("piiaiproxy.checkUsage", async () => {
+            const apiKey = await context.secrets.get("piiaiproxy.apiKey");
             if (!apiKey) {
                 vscode.window.showWarningMessage(l10n("No API key configured. Please run the 'OpenCode Go: Set API Key' command first."));
                 return;
@@ -106,15 +106,15 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Command to open the OpenCode Go website to get an API key
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.getApiKey", () => {
+        vscode.commands.registerCommand("piiaiproxy.getApiKey", () => {
             vscode.env.openExternal(vscode.Uri.parse("https://opencode.ai/auth"));
         })
     );
 
     // Command to open extension settings
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.openSettings", () => {
-            vscode.commands.executeCommand("workbench.action.openSettings", "@ext:OnesoftQwQ.opencode-go-copilot-provider");
+        vscode.commands.registerCommand("piiaiproxy.openSettings", () => {
+            vscode.commands.executeCommand("workbench.action.openSettings", "@ext:pii-protect.pii-ai-proxy-copilot");
         })
     );
 
@@ -122,7 +122,7 @@ export function activate(context: vscode.ExtensionContext) {
     // conversation is routed as a fresh session (escape hatch when session
     // affinity pins a conversation to a degraded backend).
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.resetSessionRouting", () => {
+        vscode.commands.registerCommand("piiaiproxy.resetSessionRouting", () => {
             const cleared = resetSessionRouting();
             logger.info("sessionRouting.reset", { cleared });
             vscode.window.showInformationMessage(
@@ -133,22 +133,22 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Register the generateGitCommitMessage command handler
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.generateGitCommitMessage", async (scm) => {
+        vscode.commands.registerCommand("piiaiproxy.generateGitCommitMessage", async (scm) => {
             generateCommitMsg(context.secrets, scm);
         }),
-        vscode.commands.registerCommand("opencodego.abortGitCommitMessage", () => {
+        vscode.commands.registerCommand("piiaiproxy.abortGitCommitMessage", () => {
             abortCommitGeneration();
         }),
     );
 
     // Register the setModelPreset command: user can select a preset via QuickPick
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.setModelPreset", async () => {
+        vscode.commands.registerCommand("piiaiproxy.setModelPreset", async () => {
             const config = vscode.workspace.getConfiguration();
-            const presets = config.get<ModelPreset[]>("opencodego.modelPresets", []);
-            const currentPresetId = config.get<string>("opencodego.modelPreset", "custom");
-            const currentTemp = config.get<number | null>("opencodego.temperature", null);
-            const currentTopP = config.get<number | null>("opencodego.top_p", null);
+            const presets = config.get<ModelPreset[]>("piiaiproxy.modelPresets", []);
+            const currentPresetId = config.get<string>("piiaiproxy.modelPreset", "custom");
+            const currentTemp = config.get<number | null>("piiaiproxy.temperature", null);
+            const currentTopP = config.get<number | null>("piiaiproxy.top_p", null);
 
             interface PresetQuickPickItem extends vscode.QuickPickItem {
                 presetId?: string;
@@ -203,8 +203,8 @@ export function activate(context: vscode.ExtensionContext) {
                 const matchedPreset = presets.find((p) => p.id === presetId);
                 if (matchedPreset) {
                     const presetTemperature = matchedPreset.temperature ?? null;
-                    await config.update("opencodego.modelPreset", matchedPreset.id, vscode.ConfigurationTarget.Global);
-                    await config.update("opencodego.temperature", presetTemperature, vscode.ConfigurationTarget.Global);
+                    await config.update("piiaiproxy.modelPreset", matchedPreset.id, vscode.ConfigurationTarget.Global);
+                    await config.update("piiaiproxy.temperature", presetTemperature, vscode.ConfigurationTarget.Global);
                     vscode.window.showInformationMessage(
                         l10nFormat(
                             presetTemperature === null ? "Set to {0} ({1})" : "Set to temperature: {0} ({1})",
@@ -249,11 +249,11 @@ export function activate(context: vscode.ExtensionContext) {
                     const trimmed = inputValue.trim();
                     const parts = trimmed.split(",");
                     const tempNum = parseFloat(parts[0].trim());
-                    await config.update("opencodego.modelPreset", "custom", vscode.ConfigurationTarget.Global);
-                    await config.update("opencodego.temperature", tempNum, vscode.ConfigurationTarget.Global);
+                    await config.update("piiaiproxy.modelPreset", "custom", vscode.ConfigurationTarget.Global);
+                    await config.update("piiaiproxy.temperature", tempNum, vscode.ConfigurationTarget.Global);
                     if (parts.length === 2) {
                         const topPNum = parseFloat(parts[1].trim());
-                        await config.update("opencodego.top_p", topPNum, vscode.ConfigurationTarget.Global);
+                        await config.update("piiaiproxy.top_p", topPNum, vscode.ConfigurationTarget.Global);
                         vscode.window.showInformationMessage(
                             l10nFormat("Set to temp: {0}, top_p: {1} (custom)", String(tempNum), String(topPNum))
                         );
@@ -272,7 +272,7 @@ export function activate(context: vscode.ExtensionContext) {
     // only after explicitly selecting "I Understand" does the Base URL input
     // box appear.
     context.subscriptions.push(
-        vscode.commands.registerCommand("opencodego.setInferenceBaseUrl", async () => {
+        vscode.commands.registerCommand("piiaiproxy.setInferenceBaseUrl", async () => {
             interface BaseUrlNoticeItem extends vscode.QuickPickItem {
                 ack?: boolean;
             }
@@ -299,7 +299,7 @@ export function activate(context: vscode.ExtensionContext) {
             }
 
             const config = vscode.workspace.getConfiguration();
-            const current = config.get<string>("opencodego.inferenceBaseUrl", "");
+            const current = config.get<string>("piiaiproxy.inferenceBaseUrl", "");
             const input = await vscode.window.showInputBox({
                 title: l10n("Set Proxy Base URL"),
                 prompt: l10n("Enter the proxy base URL (e.g. https://proxy.example.com/zen/go/v1). Leave empty to clear the override and use the official endpoint."),
@@ -319,13 +319,13 @@ export function activate(context: vscode.ExtensionContext) {
 
             const trimmed = input.trim();
             if (!trimmed) {
-                await config.update("opencodego.inferenceBaseUrl", undefined, vscode.ConfigurationTarget.Global);
+                await config.update("piiaiproxy.inferenceBaseUrl", undefined, vscode.ConfigurationTarget.Global);
                 logger.info("settings.inferenceBaseUrl.cleared", {});
                 vscode.window.showInformationMessage(l10n("Inference base URL override cleared. The official endpoint will be used."));
                 return;
             }
 
-            await config.update("opencodego.inferenceBaseUrl", trimmed, vscode.ConfigurationTarget.Global);
+            await config.update("piiaiproxy.inferenceBaseUrl", trimmed, vscode.ConfigurationTarget.Global);
             logger.info("settings.inferenceBaseUrl.set", { baseUrl: trimmed });
             vscode.window.showInformationMessage(l10nFormat("Inference base URL set to: {0}", trimmed));
         })
@@ -366,7 +366,7 @@ async function showWelcomeIfNeeded(context: vscode.ExtensionContext): Promise<vo
         if (context.globalState.get<boolean>(WELCOME_SHOWN_KEY)) {
             return;
         }
-        const apiKey = await context.secrets.get("opencodego.apiKey");
+        const apiKey = await context.secrets.get("piiaiproxy.apiKey");
         if (apiKey) {
             // API key already set — no need to show welcome
             await context.globalState.update(WELCOME_SHOWN_KEY, true);

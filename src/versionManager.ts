@@ -8,7 +8,7 @@ export class VersionManager {
      */
     static getVersion(): string {
         if (this._version === null) {
-            const extension = vscode.extensions.getExtension("OnesoftQwQ.opencode-go-copilot-provider");
+            const extension = vscode.extensions.getExtension("pii-protect.pii-ai-proxy-copilot");
             this._version = extension?.packageJSON?.version ?? "unknown";
         }
         return this._version!;
@@ -19,7 +19,7 @@ export class VersionManager {
      */
     static getUserAgent(): string {
         const vscodeVersion = vscode.version;
-        return `opencode-go-copilot/${this.getVersion()} VSCode/${vscodeVersion}`;
+        return `pii-ai-proxy-copilot/${this.getVersion()} VSCode/${vscodeVersion}`;
     }
 
     /**
@@ -27,7 +27,7 @@ export class VersionManager {
      */
     static getClientInfo(): { name: string; version: string; author: string } {
         return {
-            name: "opencode-go-copilot",
+            name: "pii-ai-proxy-copilot",
             version: this.getVersion(),
             author: "my-company",
         };

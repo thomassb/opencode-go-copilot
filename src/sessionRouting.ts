@@ -42,7 +42,7 @@ const MAX_SESSION_ENTRIES = 512;
 const SESSION_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** globalState key holding the serialized registry across restarts. */
-const STORAGE_KEY = "opencodego.sessionRouting.v1";
+const STORAGE_KEY = "piiaiproxy.sessionRouting.v1";
 
 /** One remembered conversation: its session ID and when it was last used. */
 interface StoredSessionEntry {

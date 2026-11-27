@@ -25,8 +25,7 @@ import { isImageMimeType, isToolResultPart, convertToolsToOpenAI, mapRole, store
 import { CommonApi } from "../commonApi";
 import { logger } from "../logger";
 import type { StoredImage } from "../vision/types";
-import { sanitizePiiPayload } from "../piiSanitizer";
-import { recordPiiRedactions } from "../piiDashboard";
+import { redactOutboundRequestPayload } from "../piiRedaction";
 import { ASK_IMAGE_TOOL_DEF, ASK_WITH_MULTI_IMAGE_TOOL_DEF } from "../vision/types";
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
 import { toAnthropicVisionToolMessages, type VisionToolHistoryEntry } from "../vision/historyCodec";
@@ -777,14 +776,7 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 			stream: true,
 		};
 		requestBody = this.prepareRequestBody(requestBody, model, undefined);
-		const config = vscode.workspace.getConfiguration();
-		const piiResult = sanitizePiiPayload(requestBody, {
-			enabled: config.get<boolean>("opencodego.enablePiiRedaction", true),
-			replacement: config.get<string>("opencodego.piiRedactionReplacement", "<REDACTED>"),
-			customPatterns: config.get<string[]>("opencodego.piiRedactionCustomPatterns", []),
-		});
-		requestBody = piiResult.value;
-		recordPiiRedactions(model.id, "anthropic", piiResult.findings, piiResult.redactionCount);
+		requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "anthropic" });
 
 		const headers = CommonApi.prepareHeaders(apiKey, model.apiMode ?? "openai", model.headers);
 

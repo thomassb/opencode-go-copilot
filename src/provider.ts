@@ -29,7 +29,7 @@ import { prepareLanguageModelChatInformation } from "./provideModel";
 import { getCatalogModelConfig } from "./catalogModels";
 import { l10nFormat } from "./localize";
 import { countMessageTokens, textTokenLength } from "./provideToken";
-import { updateContextStatusBar, recordUsage, updateCumulativeTooltip, updateStatusBarWithApiPrompt } from "./statusBar";
+import { updateContextStatusBar, recordUsage, recordRequestThroughput, updateCumulativeTooltip, updateStatusBarWithApiPrompt } from "./statusBar";
 import { OpenaiApi } from "./openai/openaiApi";
 import { ResponsesApi } from "./openai/responsesApi";
 import type { ResponsesRequestBody } from "./openai/responsesTypes";
@@ -46,8 +46,7 @@ import { createVisionToolHistoryPart } from "./vision/historyPart";
 import type { VisionToolHistoryEntry } from "./vision/historyCodec";
 import { logger } from "./logger";
 import { l10n } from "./localize";
-import { sanitizePiiPayload, type PiiRedactionOptions } from "./piiSanitizer";
-import { recordPiiRedactions } from "./piiDashboard";
+import { redactOutboundRequestPayload } from "./piiRedaction";
 
 /**
  * Native Copilot Token Indicator
@@ -58,7 +57,7 @@ import { recordPiiRedactions } from "./piiDashboard";
  * models do.
  *
  * This is always active. The separate Advanced Token indicator can be
- * controlled via the "opencodego.enableThirdPartyTokenIndicator" setting.
+ * controlled via the "piiaiproxy.enableThirdPartyTokenIndicator" setting.
  */
 function reportNativeUsage(
     usage: StreamUsage,
@@ -77,6 +76,21 @@ function reportNativeUsage(
             'usage'
         )
     );
+}
+
+/**
+ * Whether a response part carries actual model output. Empty thinking/text
+ * parts are stream markers, not tokens, so they must not start the TTFT clock.
+ */
+function isOutputPart(part: LanguageModelResponsePart): boolean {
+    if (part instanceof vscode.LanguageModelTextPart) {
+        return part.value.length > 0;
+    }
+    if (part instanceof vscode.LanguageModelThinkingPart) {
+        const value = part.value;
+        return Array.isArray(value) ? value.join("").length > 0 : (value?.length ?? 0) > 0;
+    }
+    return part instanceof vscode.LanguageModelToolCallPart;
 }
 
 function getRequestedReasoningEffort(options: ProvideLanguageModelChatResponseOptions): string | undefined {
@@ -114,28 +128,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
      * Sanitize sensitive values from an outbound provider payload.
      */
     private _sanitizeRequestPayload<T>(payload: T, modelId: string, apiMode: string): T {
-        const config = vscode.workspace.getConfiguration();
-        const options: PiiRedactionOptions = {
-            enabled: config.get<boolean>("opencodego.enablePiiRedaction", true),
-            replacement: config.get<string>("opencodego.piiRedactionReplacement", "<REDACTED>"),
-            customPatterns: config.get<string[]>("opencodego.piiRedactionCustomPatterns", []),
-        };
-        const result = sanitizePiiPayload(payload, options);
-        if (result.redactionCount > 0) {
-            const findings = result.findings.map((finding) => ({
-                category: finding.category,
-                path: finding.path,
-                count: finding.count,
-            }));
-            logger.info("request.piiRedacted", {
-                modelId,
-                apiMode,
-                redactionCount: result.redactionCount,
-                findings,
-            });
-            recordPiiRedactions(modelId, apiMode, result.findings, result.redactionCount);
-        }
-        return result.value;
+        return redactOutboundRequestPayload(payload, { modelId, apiMode });
     }
 
     /**
@@ -190,26 +183,33 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
         let usageReportedDuringStream = false;
         // Final usage of this request: set by whichever path reported last
         // (streamed usage from the active API mode, or the client-side
-        // estimate in the fallback branch). Used only for the request.end log.
+        // estimate in the fallback branch). Used by the request.end log and
+        // the throughput metric.
         let requestUsage: StreamUsage | undefined;
         let requestUsageSource: "stream" | "estimated" | "none" = "none";
         const collectedOutputText: string[] = [];
+        const requestStartTime = Date.now();
+        // Timestamp of the first real output part, used for time-to-first-token
+        // and generation-only tokens/sec (excludes queueing and TTFT).
+        let firstOutputPartTime: number | undefined;
         const trackingProgress: Progress<LanguageModelResponsePart> = {
             report: (part) => {
                 try {
+                    if (firstOutputPartTime === undefined && isOutputPart(part)) {
+                        firstOutputPartTime = Date.now();
+                    }
                     if (part instanceof vscode.LanguageModelTextPart) {
                         collectedOutputText.push(part.value);
                     }
                     progress.report(part);
                 } catch (e) {
-                    console.error("[OpenCodeGo] Progress.report failed", {
+                    console.error("[PIIAIProxy] Progress.report failed", {
                         modelId: model.id,
                         error: e instanceof Error ? { name: e.name, message: e.message } : String(e),
                     });
                 }
             },
         };
-        const requestStartTime = Date.now();
 
         // Timeout controller (declared outside try so accessible in catch/finally)
         let abortController = new AbortController();
@@ -251,10 +251,10 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             if (um) {
                 applyTemperaturePreset(
                     um,
-                    config.get<string>("opencodego.modelPreset", DEFAULT_PRESET_ID),
-                    config.get<ModelPreset[]>("opencodego.modelPresets", []),
-                    config.get<number | null>("opencodego.temperature", null),
-                    config.get<number | null>("opencodego.top_p", null),
+                    config.get<string>("piiaiproxy.modelPreset", DEFAULT_PRESET_ID),
+                    config.get<ModelPreset[]>("piiaiproxy.modelPresets", []),
+                    config.get<number | null>("piiaiproxy.temperature", null),
+                    config.get<number | null>("piiaiproxy.top_p", null),
                 );
             }
 
@@ -286,14 +286,14 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             };
 
             // Read Advanced Token indicator setting
-            const enableThirdPartyIndicator = config.get<boolean>("opencodego.enableThirdPartyTokenIndicator", true);
+            const enableThirdPartyIndicator = config.get<boolean>("piiaiproxy.enableThirdPartyTokenIndicator", true);
 
             // Calculate client-side token estimate for fallback (also updates Advanced Token indicator if enabled)
             const estimatedInputTokens = await updateContextStatusBar(messages, options.tools, this.statusBarItem, modelConfig);
 
             // Apply delay between consecutive requests
             const modelDelay = um?.delay;
-            const globalDelay = config.get<number>("opencodego.delay", 0);
+            const globalDelay = config.get<number>("piiaiproxy.delay", 0);
             const delayMs = modelDelay !== undefined ? modelDelay : globalDelay;
 
             if (delayMs > 0 && this._lastRequestTime !== null) {
@@ -328,7 +328,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             const retryConfig = createRetryConfig();
 
             // Create request timeout abort controller (default: 10 minutes)
-            requestTimeoutMs = config.get<number>("opencodego.requestTimeout", 600000);
+            requestTimeoutMs = config.get<number>("piiaiproxy.requestTimeout", 600000);
             abortController = new AbortController();
             timeoutId = setTimeout(() => abortController.abort(), requestTimeoutMs);
             // Connect VS Code cancellation token to abort the fetch immediately when user stops
@@ -395,7 +395,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
 
                     if (!res.ok) {
                         const errorText = await res.text();
-                        console.error("[OpenCodeGo] Google API error response", errorText);
+                        console.error("[PIIAIProxy] Google API error response", errorText);
                         if (errorText.includes("image is sensitive")) {
                             throw new Error(`IMAGE_SENSITIVE: ${errorText}`);
                         }
@@ -546,7 +546,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
 
                     if (!res.ok) {
                         const errorText = await res.text();
-                        console.error("[OpenCodeGo] Responses API error response", errorText);
+                        console.error("[PIIAIProxy] Responses API error response", errorText);
                         if (errorText.includes("image is sensitive")) {
                             throw new Error(`IMAGE_SENSITIVE: ${errorText}`);
                         }
@@ -622,7 +622,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
 
                     if (!res.ok) {
                         const errorText = await res.text();
-                        console.error("[OpenCodeGo] API error response", errorText);
+                        console.error("[PIIAIProxy] API error response", errorText);
                         // Detect content moderation rejection for images — skip retries, this won't recover
                         if (errorText.includes("image is sensitive")) {
                             throw new Error(`IMAGE_SENSITIVE: ${errorText}`);
@@ -717,7 +717,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                 if (isForceTerminated) {
                     throw new Error(l10n("The connection was closed by the server. The generation took too long. Please try again or request shorter content."));
                 }
-                throw new Error(l10n("Request timed out. The generation took too long. You can increase the timeout in settings (opencodego.requestTimeout)."));
+                throw new Error(l10n("Request timed out. The generation took too long. You can increase the timeout in settings (piiaiproxy.requestTimeout)."));
             }
 
             // Detect image content moderation rejection from the API
@@ -730,7 +730,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                 throw new Error(l10n("The image you sent was flagged as sensitive by the content moderation system. Please try a different image."));
             }
 
-            console.error("[OpenCodeGo] Chat request failed", {
+            console.error("[PIIAIProxy] Chat request failed", {
                 modelId: model.id,
                 messageCount: messages.length,
                 error: err instanceof Error ? { name: err.name, message: err.message } : String(err),
@@ -744,15 +744,26 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             throw err;
         } finally {
             clearTimeout(timeoutId);
-            const durationMs = Date.now() - requestStartTime;
+            const endTime = Date.now();
+            const durationMs = endTime - requestStartTime;
+            const timeToFirstTokenMs = firstOutputPartTime !== undefined
+                ? firstOutputPartTime - requestStartTime
+                : null;
+            const generationDurationMs = firstOutputPartTime !== undefined
+                ? endTime - firstOutputPartTime
+                : null;
             logger.info(
                 "request.end",
                 buildRequestUsageLog(requestUsage, {
                     modelId: model.id,
                     durationMs,
                     usageSource: requestUsageSource,
+                    timeToFirstTokenMs,
+                    generationDurationMs,
                 })
             );
+            recordRequestThroughput(requestUsage, { durationMs, generationDurationMs });
+            updateCumulativeTooltip(this.statusBarItem);
             this._lastRequestTime = Date.now();
         }
     }
@@ -821,8 +832,8 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
         }
 
         const config = vscode.workspace.getConfiguration();
-        const visionModelId = config.get<string>("opencodego.visionProxyModel", "deepseek-v4.1-flash");
-        const maxRounds = config.get<number>("opencodego.visionMaxRounds", 5);
+        const visionModelId = config.get<string>("piiaiproxy.visionProxyModel", "deepseek-v4.1-flash");
+        const maxRounds = config.get<number>("piiaiproxy.visionMaxRounds", 5);
         const rotateSession = (): void => {
             const previousSessionId = params.requestHeaders["x-opencode-session"];
             params.requestHeaders["x-opencode-session"] = rotateSessionId(params.model.id, params.messages);
@@ -961,7 +972,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             // Build round messages
             // Create a fresh abort controller for this round
             const roundAbortController = new AbortController();
-            const roundTimeoutMs = vscode.workspace.getConfiguration().get<number>("opencodego.requestTimeout", 600000);
+            const roundTimeoutMs = vscode.workspace.getConfiguration().get<number>("piiaiproxy.requestTimeout", 600000);
             const roundTimeoutId = setTimeout(() => {
                 if (!roundAbortController.signal.aborted) {
                     roundAbortController.abort();
@@ -1285,7 +1296,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
      * Ensure an API key exists in SecretStorage, optionally prompting the user when not silent.
      */
     private async ensureApiKey(): Promise<string | undefined> {
-        let apiKey = await this.secrets.get("opencodego.apiKey");
+        let apiKey = await this.secrets.get("piiaiproxy.apiKey");
 
         if (!apiKey) {
             const entered = await vscode.window.showInputBox({
@@ -1296,7 +1307,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             });
             if (entered && entered.trim()) {
                 apiKey = entered.trim();
-                await this.secrets.store("opencodego.apiKey", apiKey);
+                await this.secrets.store("piiaiproxy.apiKey", apiKey);
             }
         }
 

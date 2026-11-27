@@ -10,7 +10,7 @@ import { ASK_IMAGE_TOOL_NAME, ASK_WITH_MULTI_IMAGE_TOOL_NAME } from "./types";
  * provider response. VS Code can carry this DataPart into the next request,
  * while the upstream API receives ordinary tool-call/tool-result messages.
  */
-export const VISION_TOOL_HISTORY_MIME = "application/vnd.opencodego.vision-tool-history+json";
+export const VISION_TOOL_HISTORY_MIME = "application/vnd.piiaiproxy.vision-tool-history+json";
 
 export interface VisionToolHistoryArguments {
     imageIndex?: number;

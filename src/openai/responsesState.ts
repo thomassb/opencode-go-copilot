@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import type { ResponsesReasoningItem, ResponsesStreamItem } from "./responsesTypes";
 
 /** Hidden MIME used to replay stateless Responses reasoning items. */
-export const RESPONSES_REASONING_MIME = "application/vnd.opencodego.responses-reasoning+json";
+export const RESPONSES_REASONING_MIME = "application/vnd.piiaiproxy.responses-reasoning+json";
 
 interface ResponsesReasoningPayload {
     version: 1;

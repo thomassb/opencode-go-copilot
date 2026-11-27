@@ -18,8 +18,7 @@ import {
     ASK_WITH_MULTI_IMAGE_TOOL_NAME,
 } from "../vision/types";
 import { parseVisionToolHistoryPart } from "../vision/historyPart";
-import { sanitizePiiPayload } from "../piiSanitizer";
-import { recordPiiRedactions } from "../piiDashboard";
+import { redactOutboundRequestPayload } from "../piiRedaction";
 import { toGoogleVisionToolMessages, type VisionToolHistoryEntry } from "../vision/historyCodec";
 import {
     convertToolsToOpenAI,
@@ -604,14 +603,7 @@ export class GoogleApi extends CommonApi<GoogleContent, GoogleRequestBody> {
             requestBody.systemInstruction = { parts: [{ text: systemPrompt }] };
         }
         requestBody = this.prepareRequestBody(requestBody, model, undefined);
-        const config = vscode.workspace.getConfiguration();
-        const piiResult = sanitizePiiPayload(requestBody, {
-            enabled: config.get<boolean>("opencodego.enablePiiRedaction", true),
-            replacement: config.get<string>("opencodego.piiRedactionReplacement", "<REDACTED>"),
-            customPatterns: config.get<string[]>("opencodego.piiRedactionCustomPatterns", []),
-        });
-        requestBody = piiResult.value;
-        recordPiiRedactions(model.id, "google", piiResult.findings, piiResult.redactionCount);
+        requestBody = redactOutboundRequestPayload(requestBody, { modelId: model.id, apiMode: "google" });
 
         const headers = CommonApi.prepareHeaders(apiKey, model.apiMode ?? "google", model.headers);
         const modelPath = encodeURIComponent(model.id);

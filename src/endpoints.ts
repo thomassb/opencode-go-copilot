@@ -14,7 +14,25 @@
  *
  * This is deliberately a constant: usage and model list requests always go to
  * the official endpoint, even when the user configures an inference proxy
- * (see `opencodego.inferenceBaseUrl`) or when the catalog points inference at
+ * (see `piiaiproxy.inferenceBaseUrl`) or when the catalog points inference at
  * a protocol-specific /inference base.
  */
 export const OFFICIAL_CONTROL_PLANE_BASE_URL = "https://opencode.ai/zen/go/v1/";
+
+/**
+ * Official inference base URL, used when the catalog has no usable value.
+ * `catalogModels.ts` and the request paths fall back to this constant.
+ */
+export const OFFICIAL_INFERENCE_BASE_URL = "https://opencode.ai/zen/go/v1/";
+
+/**
+ * Hosts a catalog-supplied inference base URL may point at.
+ *
+ * The models.dev catalog (and its mirror) is remote data. Without this
+ * allowlist, a compromised or hijacked mirror could redirect every inference
+ * request — including the Authorization header and the full prompt — to an
+ * attacker-controlled server. User-configured proxies are handled separately
+ * through the machine-scoped `piiaiproxy.inferenceBaseUrl` setting and are
+ * announced loudly by `endpointNotice.ts`.
+ */
+export const OFFICIAL_INFERENCE_HOSTS: readonly string[] = ["opencode.ai"];

@@ -26,7 +26,13 @@ Module._load = function (request, parent, isMain) {
 };
 
 try {
-    const { computeCacheHitRate, formatCacheHitRate, buildRequestUsageLog } = require("../out/requestUsageLog.js");
+    const {
+        computeCacheHitRate,
+        formatCacheHitRate,
+        buildRequestUsageLog,
+        computeTokensPerSecond,
+        formatTokensPerSecond,
+    } = require("../out/requestUsageLog.js");
 
     // --- computeCacheHitRate: normal cases ---------------------------------
     assert.equal(computeCacheHitRate({ promptTokens: 1000, completionTokens: 10, cacheHitTokens: 834 }), 83.4);
@@ -64,6 +70,25 @@ try {
     assert.equal(formatCacheHitRate(0), "0.0");
     assert.equal(formatCacheHitRate(100), "100.0");
 
+    // --- computeTokensPerSecond: valid, rounded to one decimal -------------
+    assert.equal(computeTokensPerSecond(42, 1000), 42);
+    assert.equal(computeTokensPerSecond(42, 1234), 34);
+    assert.equal(computeTokensPerSecond(50, 333), 150.2);
+    assert.equal(computeTokensPerSecond(0, 1000), 0);
+    // --- computeTokensPerSecond: invalid inputs -> null, never NaN ---------
+    assert.equal(computeTokensPerSecond(undefined, 1000), null);
+    assert.equal(computeTokensPerSecond(42, undefined), null);
+    assert.equal(computeTokensPerSecond(42, 0), null);
+    assert.equal(computeTokensPerSecond(42, -1), null);
+    assert.equal(computeTokensPerSecond(-1, 1000), null);
+    assert.equal(computeTokensPerSecond(Number.NaN, 1000), null);
+    assert.equal(computeTokensPerSecond(42, Number.POSITIVE_INFINITY), null);
+    assert.equal(computeTokensPerSecond(Number.POSITIVE_INFINITY, 1000), null);
+    // --- formatting: one decimal place -------------------------------------
+    assert.equal(formatTokensPerSecond(42), "42.0");
+    assert.equal(formatTokensPerSecond(34.06), "34.1");
+    assert.equal(formatTokensPerSecond(0), "0.0");
+
     // --- buildRequestUsageLog: streamed usage ------------------------------
     const streamed = buildRequestUsageLog(
         {
@@ -72,15 +97,25 @@ try {
             cacheHitTokens: 834,
             cacheMissTokens: 166,
         },
-        { modelId: "deepseek-v4-flash", durationMs: 1234, usageSource: "stream" },
+        {
+            modelId: "deepseek-v4-flash",
+            durationMs: 1234,
+            usageSource: "stream",
+            timeToFirstTokenMs: 234,
+            generationDurationMs: 1000,
+        },
     );
     assert.deepEqual(streamed, {
         modelId: "deepseek-v4-flash",
         durationMs: 1234,
+        timeToFirstTokenMs: 234,
+        generationDurationMs: 1000,
         inputTokens: 1000,
         cachedTokens: 834,
         cacheMissTokens: 166,
         outputTokens: 42,
+        outputTokensPerSecond: 34,
+        generationTokensPerSecond: 42,
         cacheHitRate: 83.4,
         cacheHitRateText: "83.4%",
         usageSource: "stream",
@@ -105,6 +140,10 @@ try {
     assert.equal(none.cacheHitRate, null);
     assert.equal(none.cacheHitRateText, "n/a");
     assert.equal(none.usageSource, "none");
+    assert.equal(none.timeToFirstTokenMs, null);
+    assert.equal(none.generationDurationMs, null);
+    assert.equal(none.outputTokensPerSecond, null);
+    assert.equal(none.generationTokensPerSecond, null);
 
     // --- buildRequestUsageLog: estimated fallback has no cache data --------
     const estimated = buildRequestUsageLog(
@@ -113,6 +152,9 @@ try {
     );
     assert.equal(estimated.usageSource, "estimated");
     assert.equal(estimated.cacheHitRateText, "n/a");
+    // 20 tokens over 77ms -> ~259.7 tok/s end-to-end, no generation window
+    assert.equal(estimated.outputTokensPerSecond, 259.7);
+    assert.equal(estimated.generationTokensPerSecond, null);
     assert.equal(JSON.stringify(estimated).includes("NaN"), false);
     assert.equal(JSON.stringify(estimated).includes("Infinity"), false);
 

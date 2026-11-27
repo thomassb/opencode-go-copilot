@@ -2,7 +2,7 @@
  * Focused checks for the inference base URL override helpers (utils.ts).
  *
  * Covers the HTTP safety rules shared by the provider, Git commit generation,
- * and the `opencodego.setInferenceBaseUrl` command input validation, plus the
+ * and the `piiaiproxy.setInferenceBaseUrl` command input validation, plus the
  * override read helper.
  */
 import assert from "node:assert/strict";
@@ -19,7 +19,7 @@ const vscodeShim = {
     workspace: {
         getConfiguration: () => ({
             get: (key, fallback) =>
-                key === "opencodego.inferenceBaseUrl" ? configuredBaseUrl || fallback : fallback,
+                key === "piiaiproxy.inferenceBaseUrl" ? configuredBaseUrl || fallback : fallback,
         }),
     },
     window: {

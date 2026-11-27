@@ -2,6 +2,16 @@
 
 > 开发规范见 [AGENTS.md](../AGENTS.md)，架构说明见 [architecture.md](architecture.md)，文件索引与函数定义见 [reference.md](reference.md)。
 
+## 0. 本地调试运行（F5）
+
+`npm install` 之后，在 VS Code 中按 `F5` 即可启动 Extension Development Host 加载工作区内的源码：
+
+- 启动前自动执行 `npm: compile`（由 `.vscode/launch.json` 的 `preLaunchTask` 触发）
+- 第二个配置 `Run Extension (Watch)` 使用 `npm: watch`，改代码后重载窗口即可生效
+- 调试实例打开的是 VS Code 扩展宿主窗口，其中的模型来源与版本可用 `输出 → OpenCode Go PII AI Proxy` 通道的 `extension.activate` 日志确认
+
+> `.vscode/` 已被 `.gitignore` 忽略，`launch.json` 仅本地生效。
+
 ## 1. 编译命令
 
 ```bash

@@ -41,7 +41,7 @@ const FALLBACK_BASE_URLS: Record<ProviderId, string> = {
 
 /** Provider display metadata (family grouping, picker detail text). */
 const PROVIDER_LABELS: Record<ProviderId, { family: string; detail: string }> = {
-    "opencode-go": { family: "OpenCodeGo", detail: "OpenCode Go" },
+    "opencode-go": { family: "OpenCode Go PII AI Proxy", detail: "PII AI Proxy" },
 };
 
 const DEFAULT_CONTEXT_LENGTH = 128000;

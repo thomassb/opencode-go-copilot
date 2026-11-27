@@ -84,6 +84,8 @@
 
 - `request.start/end` — 请求开始/结束
 - `request.error/timeout/delay` — 请求错误/超时/延迟
+- `request.piiScan` — 出站请求脱敏尝试（debug，含 modelId/apiMode/enabled/redactionCount/findings）
+- `request.piiRedacted` — 出站请求脱敏命中（info，含 modelId/apiMode/redactionCount/findings）
 - `request.sessionRotated` — 上游提供方错误后会话 ID 轮换（warn，含 modelId/previousSessionId/newSessionId，视觉代理轮次额外含 visionRound）
 - `sessionRouting.init` — 会话路由登记表从 globalState 恢复（info，含 restored/expired）
 - `sessionRouting.reset` — 会话路由登记清空（命令触发，info，含 cleared）
@@ -192,9 +194,9 @@ type 取值：`feat` | `fix` | `refactor` | `docs` | `chore` | `improve` 等。
 ```markdown
 ### Git 提交消息生成增强
 
-- **自动语言检测**：`opencodego.commitLanguage` 新增 `auto` 模式（默认）。启用后模型自动从仓库最近 10 条历史提交中推断使用的语言风格，无需手动指定目标语言。
-- **历史提交代码变更参考**：新增配置项 `opencodego.commitIncludeCommitDiff`（默认关闭）。开启后模型在生成提交消息时会参考历史提交的实际代码变更，帮助模型更好地学习提交风格。
-- **项目背景知识注入**：新增配置项 `opencodego.commitAttachContextFiles`（默认开启）。生成提交消息时自动将 AGENTS.md 和 README.md 内容附加到 prompt 中。
+- **自动语言检测**：`piiaiproxy.commitLanguage` 新增 `auto` 模式（默认）。启用后模型自动从仓库最近 10 条历史提交中推断使用的语言风格，无需手动指定目标语言。
+- **历史提交代码变更参考**：新增配置项 `piiaiproxy.commitIncludeCommitDiff`（默认关闭）。开启后模型在生成提交消息时会参考历史提交的实际代码变更，帮助模型更好地学习提交风格。
+- **项目背景知识注入**：新增配置项 `piiaiproxy.commitAttachContextFiles`（默认开启）。生成提交消息时自动将 AGENTS.md 和 README.md 内容附加到 prompt 中。
 
 ### Diff 生成优化
 
@@ -202,9 +204,9 @@ type 取值：`feat` | `fix` | `refactor` | `docs` | `chore` | `improve` 等。
 
 ### Commit Message Generation Enhancements
 
-- **Automatic language detection**: `opencodego.commitLanguage` gains an `auto` mode (default). The model infers the language style from the last 10 commits instead of requiring an explicit target language.
-- **Historical diff reference**: new `opencodego.commitIncludeCommitDiff` setting (off by default). When enabled, the model sees the actual diffs of recent commits as a style reference.
-- **Project context injection**: new `opencodego.commitAttachContextFiles` setting (on by default). AGENTS.md and README.md are attached to the prompt when generating commit messages.
+- **Automatic language detection**: `piiaiproxy.commitLanguage` gains an `auto` mode (default). The model infers the language style from the last 10 commits instead of requiring an explicit target language.
+- **Historical diff reference**: new `piiaiproxy.commitIncludeCommitDiff` setting (off by default). When enabled, the model sees the actual diffs of recent commits as a style reference.
+- **Project context injection**: new `piiaiproxy.commitAttachContextFiles` setting (on by default). AGENTS.md and README.md are attached to the prompt when generating commit messages.
 
 ### Diff Generation Optimization
 

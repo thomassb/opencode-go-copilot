@@ -1,6 +1,14 @@
-<svg width='54' height='30' viewBox='0 0 54 30' fill='none' xmlns='http://www.w3.org/2000/svg'>
-<path d='M24 30H0V0H24V6H6V24H18V18H12V12H24V30Z' fill='#F1ECEC'/>
-<path d='M12 18H18V24H6V12H12V18Z' fill='#4B4646'/>
-<path d='M48 12V24H36V12H48Z' fill='#4B4646'/>
-<path d='M54 30H30V0H54V30ZM36 24H48V6H36V24Z' fill='#F1ECEC'/>
+<svg width='128' height='128' viewBox='0 0 128 128' fill='none' xmlns='http://www.w3.org/2000/svg'>
+<rect width='128' height='128' rx='28' fill='#171717'/>
+<defs>
+<clipPath id='shield'>
+<path d='M64 20L86 28V38H92V62H86V76H78V86L64 96L50 86V76H42V62H36V38H42V28L64 20Z'/>
+</clipPath>
+</defs>
+<g clip-path='url(#shield)'>
+<rect x='36' y='20' width='56' height='76' fill='#F1ECEC'/>
+<path d='M70 20H92V96H50L70 60V20Z' fill='#2DD4BF'/>
+<path d='M58 46L70 58L58 70V62L62 58L58 54V46Z' fill='#171717'/>
+</g>
+<rect x='38' y='102' width='52' height='10' rx='2' fill='#EF4444'/>
 </svg>

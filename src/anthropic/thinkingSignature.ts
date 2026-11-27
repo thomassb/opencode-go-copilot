@@ -10,7 +10,7 @@ import * as vscode from "vscode";
  * `LanguageModelThinkingPart` round-trip carries only text, so the opaque
  * signature has to travel in a dedicated DataPart.
  */
-export const ANTHROPIC_THINKING_SIGNATURE_MIME = "application/vnd.opencodego.anthropic-thinking+json";
+export const ANTHROPIC_THINKING_SIGNATURE_MIME = "application/vnd.piiaiproxy.anthropic-thinking+json";
 
 /** A signed thinking block captured from an Anthropic streaming response. */
 export interface AnthropicThinkingSignature {

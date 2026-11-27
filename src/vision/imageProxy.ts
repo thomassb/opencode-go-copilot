@@ -4,14 +4,14 @@ import type { StoredImage } from "./types";
 
 // Vendor id this extension registers its chat provider under (see extension.ts
 // and the "vendor" contribution in package.json).
-const OPENCODEGO_VENDOR = "opencodego";
+const PROVIDER_VENDOR = "piiaiproxy";
 
 /**
  * Build a standard set of request options for vision model calls.
  */
 function buildVisionOptions(): vscode.LanguageModelChatRequestOptions {
     const options: vscode.LanguageModelChatRequestOptions = {};
-    const visionThinking = vscode.workspace.getConfiguration().get<boolean>("opencodego.visionProxyThinking", false);
+    const visionThinking = vscode.workspace.getConfiguration().get<boolean>("piiaiproxy.visionProxyThinking", false);
     if (visionThinking) {
         options.modelOptions = { reasoning_effort: "high" };
     } else {
@@ -26,15 +26,15 @@ function buildVisionOptions(): vscode.LanguageModelChatRequestOptions {
 /**
  * Resolve the LanguageModelChat instance for the configured vision model ID.
  *
- * The `opencodego.visionProxyModel` setting stores a bare model ID (e.g.
+ * The `piiaiproxy.visionProxyModel` setting stores a bare model ID (e.g.
  * "qwen3.8-plus"), but the `id` exposed on `LanguageModelChat` by VS Code is
- * the vendor-prefixed full identifier (e.g. "opencodego/qwen3.8-plus"), so an
+ * the vendor-prefixed full identifier (e.g. "piiaiproxy/qwen3.8-plus"), so an
  * exact `selectChatModels({ id })` lookup never matches a bare ID. Resolution
  * order:
  * 1. Exact full-id match — users may configure "vendor/id" explicitly.
  * 2. Bare-ID suffix match, preferring models registered by this extension's
  *    own vendor to deterministically disambiguate same-named models from other
- *    providers (e.g. "tokenrhythm/kimi-k2.6" vs "opencodego/kimi-k2.6").
+ *    providers (e.g. "tokenrhythm/kimi-k2.6" vs "piiaiproxy/kimi-k2.6").
  *
  * @returns The matched chat model, or `undefined` when nothing matches.
  */
@@ -51,7 +51,7 @@ async function resolveVisionModel(visionModelId: string): Promise<vscode.Languag
     if (candidates.length === 0) {
         return undefined;
     }
-    return candidates.find((model) => model.vendor === OPENCODEGO_VENDOR) ?? candidates[0];
+    return candidates.find((model) => model.vendor === PROVIDER_VENDOR) ?? candidates[0];
 }
 
 /**
@@ -69,7 +69,7 @@ async function sendToVisionModel(
 ): Promise<string> {
     const visionModel = await resolveVisionModel(visionModelId);
     if (!visionModel) {
-        throw new Error(`Vision model "${visionModelId}" not found. Check the opencodego.visionProxyModel setting.`);
+        throw new Error(`Vision model "${visionModelId}" not found. Check the piiaiproxy.visionProxyModel setting.`);
     }
     const response = await visionModel.sendRequest([msg], buildVisionOptions(), token);
     let result = "";

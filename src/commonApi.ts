@@ -205,7 +205,7 @@ export abstract class CommonApi<TMessage, TRequestBody> {
             const parsed = tryParseJSONObject(argsText);
             if (!parsed.ok) {
                 if (throwOnInvalid) {
-                    console.error("[OpenCodeGo] Invalid JSON for tool call", {
+                    console.error("[PIIAIProxy] Invalid JSON for tool call", {
                         idx,
                         snippet: (buf.args || "").slice(0, 200),
                     });
@@ -234,7 +234,7 @@ export abstract class CommonApi<TMessage, TRequestBody> {
             return parameters;
         }
         const config = vscode.workspace.getConfiguration();
-        const defaultLines = config.get<number>("opencodego.readFileLines", 0);
+        const defaultLines = config.get<number>("piiaiproxy.readFileLines", 0);
         if (defaultLines <= 0) {
             return parameters;
         }
@@ -278,7 +278,7 @@ export abstract class CommonApi<TMessage, TRequestBody> {
         try {
             progress.report(new LanguageModelThinkingPart("", this._currentThinkingId) as unknown as LanguageModelResponsePart);
         } catch (e) {
-            console.error("[OpenCodeGo] Failed to end thinking sequence:", e);
+            console.error("[PIIAIProxy] Failed to end thinking sequence:", e);
         }
         this._currentThinkingId = null;
     }
@@ -411,7 +411,7 @@ export abstract class CommonApi<TMessage, TRequestBody> {
         sessionId?: string
     ): Record<string, string> {
         // Internal override for testing or contingency (e.g. if the API ever gates access by User-Agent again).
-        const customUserAgent = process.env.OPENCODEGO_USER_AGENT ?? "";
+        const customUserAgent = process.env.PIIAIPROXY_USER_AGENT ?? "";
         const userAgent = customUserAgent.trim() || VersionManager.getUserAgent();
 
         const headers: Record<string, string> = {

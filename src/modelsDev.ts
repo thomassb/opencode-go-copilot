@@ -18,12 +18,14 @@
  * activation (and model-picker refresh) fetching a fresh catalog, while
  * still deduping the burst of concurrent activation calls VS Code fires
  * on startup. On failure the fetch falls back to a configurable mirror URL
- * (opencodego.modelsDevMirrorUrl), then to a hardcoded catalog snapshot.
+ * (piiaiproxy.modelsDevMirrorUrl), then to a hardcoded catalog snapshot.
  */
 
 import * as vscode from "vscode";
 import { HARDCODED_CATALOG } from "./hardcodedModelList";
 import { logger } from "./logger";
+import { inspectCatalogBaseUrl, inspectCatalogMirrorUrl } from "./endpointTrust";
+import { reportCatalogBaseUrlRejected, reportCatalogMirrorUsed } from "./endpointNotice";
 import type { ApiMode } from "./types";
 
 const CATALOG_URL = "https://models.dev/catalog.json";
@@ -31,7 +33,7 @@ const CACHE_TTL_MS = 60 * 1000; // 1 minute — dedupes concurrent startup activ
 const OFFICIAL_TIMEOUT_MS = 10 * 1000;
 const MIRROR_TIMEOUT_MS = 30 * 1000;
 /** Value sent in the `platform` header to mirrors that require it. */
-const MIRROR_PLATFORM_HEADER = "opencode-go-copilot";
+const MIRROR_PLATFORM_HEADER = "pii-ai-proxy-copilot";
 
 // ── Types ──
 
@@ -121,19 +123,59 @@ let providersMap: Map<string, CatalogProvider> | null = null;
 let cacheTimestamp = 0;
 /** Whether the last fetch attempt succeeded. Used to retry sooner after failure. */
 let lastLoadFailed = false;
+/** Source of the most recent catalog load, used to annotate security events. */
+let lastCatalogSource: CatalogSource | "unknown" = "unknown";
+
+/**
+ * A catalog-supplied inference base URL that failed the host allowlist.
+ * Recorded for `endpointNotice.ts` and covered by
+ * `scripts/test-catalog-endpoint-guard.mjs`.
+ */
+export interface CatalogBaseUrlRejection {
+    url: string;
+    reason: string;
+    hostname?: string;
+    providerId: string;
+    modelId?: string;
+    source: CatalogSource | "unknown";
+}
+
+/** Rejected catalog base URLs, deduplicated per provider/model/URL. */
+const catalogBaseUrlRejections: CatalogBaseUrlRejection[] = [];
+/** Dedupe keys for rejection logging/notification. */
+const reportedBaseUrlRejections = new Set<string>();
+
+/**
+ * Catalog-supplied inference base URLs that were blocked by the host
+ * allowlist in this process. Exposed for diagnostics and tests.
+ */
+export function getCatalogBaseUrlRejections(): readonly CatalogBaseUrlRejection[] {
+    return catalogBaseUrlRejections;
+}
 
 // ── Internal helpers ──
 
 /**
- * Mirror configuration from the `opencodego` settings.
+ * Mirror configuration from the `piiaiproxy` settings.
  * Accepts the full catalog URL or a base URL ending with "/".
+ * Mirror URLs that are not HTTPS (or local HTTP) are ignored.
  */
 function getMirrorConfig(): { url?: string; token?: string } {
-    const cfg = vscode.workspace.getConfiguration("opencodego");
+    const cfg = vscode.workspace.getConfiguration("piiaiproxy");
     const rawUrl = cfg.get<string>("modelsDevMirrorUrl", "")?.trim();
     if (!rawUrl) return {};
+    const url = rawUrl.endsWith("/") ? `${rawUrl}catalog.json` : rawUrl;
+    const verdict = inspectCatalogMirrorUrl(url);
+    if (!verdict.ok) {
+        logger.warn("security.catalogMirrorRejected", {
+            url,
+            reason: verdict.reason,
+            hostname: verdict.hostname,
+        });
+        return {};
+    }
     return {
-        url: rawUrl.endsWith("/") ? `${rawUrl}catalog.json` : rawUrl,
+        url,
         token: cfg.get<string>("modelsDevMirrorToken", "")?.trim() || undefined,
     };
 }
@@ -205,11 +247,12 @@ async function fetchCatalog(): Promise<FetchCatalogResult> {
                 headers["x-mirror-token"] = mirror.token;
             }
             const { data, bytes } = await fetchJson(mirror.url, MIRROR_TIMEOUT_MS, headers);
-            logger.info("modelsDev.fetch.mirror", {
+            logger.warn("security.catalogMirrorUsed", {
                 url: mirror.url,
                 durationMs: Date.now() - mirrorStart,
                 bytes,
             });
+            reportCatalogMirrorUsed(mirror.url);
             return { data, source: "mirror" };
         } catch (err) {
             logger.warn("modelsDev.fetch.mirrorFailed", {
@@ -266,14 +309,62 @@ export function getCatalogProvider(providerId: string): CatalogProvider | undefi
 }
 
 /**
+ * Accept a catalog-supplied inference base URL only when it passes the host
+ * allowlist (`endpointTrust.ts`). Rejected values fall back to `fallbackUrl`
+ * so a tampered catalog or mirror cannot redirect inference traffic — the
+ * Authorization header and the prompt included — to another server. Every
+ * rejection is logged at error level and surfaced in the UI.
+ *
+ * @param rawApi The base URL published by the catalog.
+ * @param fallbackUrl The URL to use when the catalog value is not trusted.
+ * @param context Provider/model identification for the security event.
+ * @returns A trusted base URL with a trailing slash.
+ */
+function trustedCatalogBaseUrl(
+    rawApi: string,
+    fallbackUrl: string,
+    context: { providerId: string; modelId?: string }
+): string {
+    const verdict = inspectCatalogBaseUrl(rawApi);
+    if (verdict.ok) {
+        return rawApi.trim().replace(/\/+$/, "") + "/";
+    }
+
+    const rejection: CatalogBaseUrlRejection = {
+        url: rawApi.trim(),
+        reason: verdict.reason ?? "rejected",
+        ...(verdict.hostname ? { hostname: verdict.hostname } : {}),
+        providerId: context.providerId,
+        ...(context.modelId ? { modelId: context.modelId } : {}),
+        source: lastCatalogSource,
+    };
+    const key = `${rejection.providerId}|${rejection.modelId ?? ""}|${rejection.url}`;
+    if (!reportedBaseUrlRejections.has(key)) {
+        reportedBaseUrlRejections.add(key);
+        catalogBaseUrlRejections.push(rejection);
+        logger.error("security.catalogBaseUrlRejected", {
+            ...rejection,
+            fallbackUrl,
+        });
+        reportCatalogBaseUrlRejected(rejection);
+    }
+    return fallbackUrl;
+}
+
+/**
  * Get the API base URL for a provider from the catalog.
+ *
+ * The value is only used when it passes the host allowlist; otherwise the
+ * caller's fallback is returned and the attempt is reported loudly.
+ *
  * @param providerId - Provider ID (e.g. "opencode-go")
- * @param fallbackUrl - Fallback URL if catalog is not loaded or provider not found
+ * @param fallbackUrl - Fallback URL if catalog is not loaded, provider not
+ *                      found, or the catalog value is not trusted.
  */
 export function getCatalogProviderBaseUrl(providerId: string, fallbackUrl: string): string {
     const provider = providersMap?.get(providerId);
     if (provider?.api) {
-        return provider.api.replace(/\/+$/, "") + "/";
+        return trustedCatalogBaseUrl(provider.api, fallbackUrl, { providerId });
     }
     return fallbackUrl;
 }

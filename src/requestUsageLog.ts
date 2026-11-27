@@ -5,6 +5,37 @@ export function formatCacheHitRate(rate: number): string {
     return rate.toFixed(1);
 }
 
+/** Tokens-per-second value with exactly one decimal place (e.g. "42.1"). */
+export function formatTokensPerSecond(value: number): string {
+    return value.toFixed(1);
+}
+
+/**
+ * Compute output tokens per second.
+ *
+ * Returns `null` instead of `NaN`/`Infinity` when either figure is missing,
+ * non-finite, negative, or the duration is not positive. The result is
+ * rounded to one decimal place.
+ *
+ * @param outputTokens Completion tokens produced by the request.
+ * @param durationMs   Measurement window in milliseconds (0 or negative is invalid).
+ */
+export function computeTokensPerSecond(
+    outputTokens: number | null | undefined,
+    durationMs: number | null | undefined
+): number | null {
+    if (typeof outputTokens !== "number" || typeof durationMs !== "number") {
+        return null;
+    }
+    if (!Number.isFinite(outputTokens) || !Number.isFinite(durationMs)) {
+        return null;
+    }
+    if (outputTokens < 0 || durationMs <= 0) {
+        return null;
+    }
+    return Math.round((outputTokens / (durationMs / 1000)) * 10) / 10;
+}
+
 /**
  * Compute the prompt cache-hit rate for a single request.
  *
@@ -50,19 +81,37 @@ export function computeCacheHitRate(usage: StreamUsage | undefined): number | nu
  * (one decimal place, e.g. `83.4`) and `cacheHitRateText` is the same value
  * rendered for humans (`"83.4%"`). Both are `null` / `"n/a"` when the provider
  * did not report a cache-hit figure, so a log never contains NaN or Infinity.
+ * `outputTokensPerSecond` (end-to-end) and `generationTokensPerSecond`
+ * (first output part to completion) follow the same rule: one decimal place
+ * or `null`.
  */
 export function buildRequestUsageLog(
     usage: StreamUsage | undefined,
-    extra: { modelId: string; durationMs: number; usageSource: "stream" | "estimated" | "none" }
+    extra: {
+        modelId: string;
+        durationMs: number;
+        usageSource: "stream" | "estimated" | "none";
+        /** Time from request start to the first streamed output part (null when none arrived). */
+        timeToFirstTokenMs?: number | null;
+        /** Time from the first output part to request completion (null when no output arrived). */
+        generationDurationMs?: number | null;
+    }
 ): Record<string, unknown> {
     const rate = computeCacheHitRate(usage);
+    const outputTokens = usage ? usage.completionTokens : null;
+    const timeToFirstTokenMs = extra.timeToFirstTokenMs ?? null;
+    const generationDurationMs = extra.generationDurationMs ?? null;
     return {
         modelId: extra.modelId,
         durationMs: extra.durationMs,
+        timeToFirstTokenMs,
+        generationDurationMs,
         inputTokens: usage ? usage.promptTokens : null,
         cachedTokens: usage?.cacheHitTokens ?? null,
         cacheMissTokens: usage?.cacheMissTokens ?? null,
-        outputTokens: usage ? usage.completionTokens : null,
+        outputTokens,
+        outputTokensPerSecond: computeTokensPerSecond(outputTokens, extra.durationMs),
+        generationTokensPerSecond: computeTokensPerSecond(outputTokens, generationDurationMs),
         cacheHitRate: rate,
         cacheHitRateText: rate === null ? "n/a" : `${formatCacheHitRate(rate)}%`,
         usageSource: extra.usageSource,

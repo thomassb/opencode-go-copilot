@@ -7,4 +7,4 @@ Paste it once, then update or remove it later from the Command Palette.
 - `OpenCodeGo: Generate Commit Message with OpenCodeGo`: Generate Git commit messages
 
 [Get an API Key](https://opencode.ai)
-[Set API Key](command:opencodego.setApiKey)
+[Set API Key](command:piiaiproxy.setApiKey)

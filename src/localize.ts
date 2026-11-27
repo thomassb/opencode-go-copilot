@@ -24,6 +24,10 @@ const zhCN: Record<string, string> = {
 	"Cache": "缓存",
 	"({0} cached, {1}%)": "(已缓存 {0}, 命中率 {1}%)",
 
+	// statusBar throughput tooltip
+	"Last request: {0} tok/s generation, {1} tok/s end-to-end": "上次请求：生成 {0} tok/s，端到端 {1} tok/s",
+	"Last request: {0} tok/s end-to-end": "上次请求：端到端 {0} tok/s",
+
 	// statusBar Go usage tooltip section
 	"Week": "周",
 	"Month": "月",
@@ -44,8 +48,8 @@ const zhCN: Record<string, string> = {
 	"empty API response": "API 返回为空",
 
 	// Timeout error
-	"Request timed out. The generation took too long. You can increase the timeout in settings (opencodego.requestTimeout).":
-		"请求超时，生成内容过长。您可以在设置中增加超时时间（opencodego.requestTimeout）。",
+	"Request timed out. The generation took too long. You can increase the timeout in settings (piiaiproxy.requestTimeout).":
+		"请求超时，生成内容过长。您可以在设置中增加超时时间（piiaiproxy.requestTimeout）。",
 	"The connection was closed by the server. The generation took too long. Please try again or request shorter content.":
 		"服务端连接被关闭，生成内容过长时间过长。请重试或请求较短的内容。",
 
@@ -72,7 +76,7 @@ const zhCN: Record<string, string> = {
 	// reasoning effort title (key is English fallback text)
 	"Reasoning Effort": "推理强度",
 
-	// deprecated model marker (shown when opencodego.showDeprecatedModels is enabled)
+	// deprecated model marker (shown when piiaiproxy.showDeprecatedModels is enabled)
 	"[Depr] ": "[已弃用] ",
 
 	// vision proxy

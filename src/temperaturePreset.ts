@@ -12,7 +12,7 @@ import type { ModelPreset, OpenCodeGoModelItem } from "./types";
 /** Preset id meaning "omit temperature/top_p and use the provider default". */
 export const DEFAULT_PRESET_ID = "default";
 
-/** Preset id meaning "use the manual opencodego.temperature / top_p settings". */
+/** Preset id meaning "use the manual piiaiproxy.temperature / top_p settings". */
 export const CUSTOM_PRESET_ID = "custom";
 
 /**

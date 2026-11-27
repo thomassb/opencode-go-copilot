@@ -39,21 +39,21 @@ async function ensureTokenizerFile() {
 	}
 
 	if (fs.existsSync(destFile)) {
-		console.log("[opencode-go-copilot] Tokenizer file already exists at:", destFile);
+		console.log("[pii-ai-proxy-copilot] Tokenizer file already exists at:", destFile);
 		return;
 	}
 
-	console.log("[opencode-go-copilot] Downloading tokenizer file from:", TOKENIZER_URL);
+	console.log("[pii-ai-proxy-copilot] Downloading tokenizer file from:", TOKENIZER_URL);
 	try {
 		await downloadFile(TOKENIZER_URL, destFile);
-		console.log("[opencode-go-copilot] Tokenizer file downloaded to:", destFile);
+		console.log("[pii-ai-proxy-copilot] Tokenizer file downloaded to:", destFile);
 	} catch (err) {
-		console.warn("[opencode-go-copilot] Failed to download tokenizer file:", err.message);
-		console.warn("[opencode-go-copilot] Token counting will fall back to estimation.");
+		console.warn("[pii-ai-proxy-copilot] Failed to download tokenizer file:", err.message);
+		console.warn("[pii-ai-proxy-copilot] Token counting will fall back to estimation.");
 	}
 }
 
 ensureTokenizerFile().catch((err) => {
-	console.warn("[opencode-go-copilot] Tokenizer setup failed:", err.message);
-	console.warn("[opencode-go-copilot] Token counting will fall back to estimation.");
+	console.warn("[pii-ai-proxy-copilot] Tokenizer setup failed:", err.message);
+	console.warn("[pii-ai-proxy-copilot] Token counting will fall back to estimation.");
 });

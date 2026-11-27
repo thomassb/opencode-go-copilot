@@ -182,7 +182,7 @@ export function convertToolsToResponses(
  * Create retry configuration from VS Code settings.
  */
 export function createRetryConfig(): RetryConfig {
-    const config = vscode.workspace.getConfiguration("opencodego.retry");
+    const config = vscode.workspace.getConfiguration("piiaiproxy.retry");
     const enabled = config.get<boolean>("enabled", true);
     const maxAttempts = config.get<number>("max_attempts", RETRY_MAX_ATTEMPTS);
     const intervalMs = config.get<number>("interval_ms", RETRY_INTERVAL_MS);
@@ -201,8 +201,8 @@ export function createRetryConfig(): RetryConfig {
 /**
  * Read the user-configured inference base URL override (proxy).
  *
- * When set (via the `opencodego.setInferenceBaseUrl` command or the
- * `opencodego.inferenceBaseUrl` setting), all inference requests — chat
+ * When set (via the `piiaiproxy.setInferenceBaseUrl` command or the
+ * `piiaiproxy.inferenceBaseUrl` setting), all inference requests — chat
  * requests and Git commit message generation — are sent to this address
  * instead of the official endpoint. Usage and model list requests keep
  * using the official endpoint.
@@ -210,13 +210,13 @@ export function createRetryConfig(): RetryConfig {
  * @returns The trimmed override URL, or an empty string when not configured.
  */
 export function getInferenceBaseUrlOverride(): string {
-    return vscode.workspace.getConfiguration().get<string>("opencodego.inferenceBaseUrl", "").trim();
+    return vscode.workspace.getConfiguration().get<string>("piiaiproxy.inferenceBaseUrl", "").trim();
 }
 
 /**
  * Validate a base URL for HTTP safety.
  *
- * Used both by the input box of the `opencodego.setInferenceBaseUrl` command
+ * Used both by the input box of the `piiaiproxy.setInferenceBaseUrl` command
  * and by the request paths before dispatching (provider and Git commit
  * generation). Rejects non-HTTP(S) URLs; for plain `http:` only localhost and
  * private network addresses are allowed, remote endpoints must use HTTPS.

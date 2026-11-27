@@ -1,15 +1,12 @@
 <div align="center">
 
-<img src="/assets/banner-transparent.png" alt="OpenCode Go Provider for Copilot" width="550">
+<img src="/assets/banner-transparent.png" alt="OpenCode Go PII AI Proxy Provider" width="550">
 
 An extension that brings the models provided by [OpenCode Go](https://opencode.ai/go) into VS Code's integrated agent (e.g. Copilot Chat).
 
 将 [OpenCode Go](https://opencode.ai/go) 提供的模型接入 VS Code 集成 Agent（例如 Copilot Chat）的扩展。
 
-[![VS Marketplace Version](https://vsmarketplacebadges.dev/version-short/OnesoftQwQ.opencode-go-copilot-provider.svg)](https://marketplace.visualstudio.com/items?itemName=OnesoftQwQ.opencode-go-copilot-provider)
-[![VS Marketplace Installs](https://vsmarketplacebadges.dev/installs-short/OnesoftQwQ.opencode-go-copilot-provider.svg)](https://marketplace.visualstudio.com/items?itemName=OnesoftQwQ.opencode-go-copilot-provider)
-[![VS Marketplace Rating](https://vsmarketplacebadges.dev/rating-short/OnesoftQwQ.opencode-go-copilot-provider.svg)](https://marketplace.visualstudio.com/items?itemName=OnesoftQwQ.opencode-go-copilot-provider)
-[![VS Marketplace Downloads](https://vsmarketplacebadges.dev/downloads-short/OnesoftQwQ.opencode-go-copilot-provider.svg)](https://marketplace.visualstudio.com/items?itemName=OnesoftQwQ.opencode-go-copilot-provider)
+> Fork build: this extension uses its own ID `pii-protect.pii-ai-proxy-copilot`, so it installs alongside the upstream `OnesoftQwQ.opencode-go-copilot-provider` extension.
 
 ![Screenshot](/assets/screenshots/language_models.png)
 
@@ -21,19 +18,41 @@ This is not affiliated with, officially maintained by, or endorsed by OpenCode o
 
 本扩展与 OpenCode 官方或 Anomaly 无关，也未获得其官方维护或认可。
 
+## Installation / 安装
+
+Build and install this fork locally:
+
+```bash
+npm install
+npm run build
+code --install-extension extension.vsix
+```
+
+The packaged extension ID is `pii-protect.pii-ai-proxy-copilot`, so it can coexist with the upstream Marketplace extension.
+
+本地构建并安装：
+
+```bash
+npm install
+npm run build
+code --install-extension extension.vsix
+```
+
+打包后的扩展 ID 为 `pii-protect.pii-ai-proxy-copilot`，可与上游 Marketplace 版本共存。
+
 ## Usage / 使用
 
 <ol>
   <li>Set API Key: <code>Ctrl+Shift+P</code> → <code>OpenCodeGo: Set OpenCode Go API Key</code></li>
   <li>Show Models: Click the settings icon in the model picker → Language Models panel → set your desired models to Visible</li>
-  <li>Select Model: In the Copilot Chat bottom model picker, choose an "OpenCode Go" model</li>
+  <li>Select Model: In the Copilot Chat bottom model picker, choose a model under "OpenCode Go PII AI Proxy"</li>
   <li>Start chatting</li>
 </ol>
 
 <ol>
   <li>设置 API Key：<code>Ctrl+Shift+P</code> → <code>OpenCodeGo: 设置 OpenCode Go API 密钥</code></li>
   <li>显示模型：在模型选择器中点击设置图标 → 语言模型 面板 → 将需要使用的模型显示</li>
-  <li>选择模型：在 Copilot Chat 底部模型选择器中选择 "OpenCode Go" 下的模型</li>
+  <li>选择模型：在 Copilot Chat 底部模型选择器中选择 "OpenCode Go PII AI Proxy" 下的模型</li>
   <li>开始对话</li>
 </ol>
 

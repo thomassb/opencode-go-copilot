@@ -37,9 +37,9 @@ async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageMo
     // Optionally filter against the actual API model list
     let availableIds = catalogIds;
     const config = vscode.workspace.getConfiguration();
-    const enableAutoDiscovery = config.get<boolean>("opencodego.enableAutoModelDiscovery", true);
+    const enableAutoDiscovery = config.get<boolean>("piiaiproxy.enableAutoModelDiscovery", true);
     if (enableAutoDiscovery) {
-        const apiKey = await secrets.get("opencodego.apiKey");
+        const apiKey = await secrets.get("piiaiproxy.apiKey");
         const apiModelIds = await getApiModelIds(apiKey);
         if (apiModelIds.size > 0) {
             availableIds = catalogIds.filter((id) => apiModelIds.has(id));
@@ -47,7 +47,7 @@ async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageMo
     }
 
     // Drop deprecated models from the picker unless the user opts in to see them
-    const showDeprecated = vscode.workspace.getConfiguration().get<boolean>("opencodego.showDeprecatedModels", false);
+    const showDeprecated = vscode.workspace.getConfiguration().get<boolean>("piiaiproxy.showDeprecatedModels", false);
     const infos = availableIds
         .filter((id) => showDeprecated || !isModelDeprecated(GO_PROVIDER_ID, id))
         .map((id) => buildCatalogModelInfo(GO_PROVIDER_ID, id));
@@ -89,7 +89,7 @@ export async function prepareLanguageModelChatInformation(
     }
 
     const config = vscode.workspace.getConfiguration();
-    const updateInterval = config.get<number>("opencodego.modelsDevUpdateInterval", 60 * 1000);
+    const updateInterval = config.get<number>("piiaiproxy.modelsDevUpdateInterval", 60 * 1000);
     const now = Date.now();
 
     // ── Catalog Pass ──

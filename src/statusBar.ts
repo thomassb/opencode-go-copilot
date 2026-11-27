@@ -4,6 +4,7 @@ import { countMessageTokens, countToolTokens } from "./provideToken";
 import { l10n, l10nFormat } from "./localize";
 import { logger } from "./logger";
 import type { StreamUsage } from "./commonApi";
+import { computeTokensPerSecond, formatTokensPerSecond } from "./requestUsageLog";
 import {
     formatResetDuration,
     getUsageSnapshot,
@@ -18,6 +19,10 @@ let cumulativeOutputTokens = 0;
 let cumulativeCacheHitTokens = 0;
 let cumulativeCacheMissTokens = 0;
 
+// Throughput of the most recently completed request (shown in the tooltip)
+let lastRequestTokensPerSecond: number | null = null;
+let lastRequestGenerationTokensPerSecond: number | null = null;
+
 // Go usage polling state (usage shown in the status bar tooltip)
 let usageSecrets: vscode.SecretStorage | undefined;
 let usageStatusBarItem: vscode.StatusBarItem | undefined;
@@ -28,7 +33,7 @@ let usageRefreshInFlight = false;
  * Whether the Go usage section is enabled in the status bar tooltip.
  */
 function isUsageTooltipEnabled(): boolean {
-    return vscode.workspace.getConfiguration("opencodego").get<boolean>("showUsageInTooltip", true);
+    return vscode.workspace.getConfiguration("piiaiproxy").get<boolean>("showUsageInTooltip", true);
 }
 
 /**
@@ -37,14 +42,14 @@ function isUsageTooltipEnabled(): boolean {
  * the native Copilot token indicator stays visible on its own.
  */
 function isThirdPartyTokenIndicatorEnabled(): boolean {
-    return vscode.workspace.getConfiguration("opencodego").get<boolean>("enableThirdPartyTokenIndicator", true);
+    return vscode.workspace.getConfiguration("piiaiproxy").get<boolean>("enableThirdPartyTokenIndicator", true);
 }
 
 /**
  * Usage refresh interval in milliseconds (clamped to 1-60 minutes).
  */
 function getUsageRefreshIntervalMs(): number {
-    const minutes = vscode.workspace.getConfiguration("opencodego").get<number>("usageRefreshInterval", 5);
+    const minutes = vscode.workspace.getConfiguration("piiaiproxy").get<number>("usageRefreshInterval", 5);
     return Math.min(Math.max(minutes, 1), 60) * 60 * 1000;
 }
 
@@ -59,7 +64,7 @@ async function refreshGoUsage(): Promise<void> {
     }
     usageRefreshInFlight = true;
     try {
-        const apiKey = await usageSecrets.get("opencodego.apiKey");
+        const apiKey = await usageSecrets.get("piiaiproxy.apiKey");
         if (!apiKey) {
             logger.debug("goUsage.poll.skip", { reason: "no-api-key" });
             return;
@@ -96,7 +101,7 @@ function startUsagePolling(): void {
 }
 
 /**
- * Apply `opencodego.enableThirdPartyTokenIndicator` to the status bar item:
+ * Apply `piiaiproxy.enableThirdPartyTokenIndicator` to the status bar item:
  * show and poll when enabled, hide and pause polling when disabled. Called
  * on startup and whenever the setting changes at runtime.
  */
@@ -121,7 +126,7 @@ export function initStatusBar(context: vscode.ExtensionContext, secrets: vscode.
     tokenCountStatusBarItem.text = "$(symbol-numeric) Go --";
     tokenCountStatusBarItem.tooltip = l10n("Go usage and token usage");
     // Clicking the status bar refreshes the Go usage immediately
-    tokenCountStatusBarItem.command = "opencodego.checkUsage";
+    tokenCountStatusBarItem.command = "piiaiproxy.checkUsage";
     context.subscriptions.push(tokenCountStatusBarItem);
 
     // Go usage polling for the status bar text and tooltip section
@@ -131,10 +136,10 @@ export function initStatusBar(context: vscode.ExtensionContext, secrets: vscode.
     context.subscriptions.push({ dispose: stopUsagePolling });
     context.subscriptions.push(
         vscode.workspace.onDidChangeConfiguration((e) => {
-            if (e.affectsConfiguration("opencodego.enableThirdPartyTokenIndicator")) {
+            if (e.affectsConfiguration("piiaiproxy.enableThirdPartyTokenIndicator")) {
                 applyThirdPartyTokenIndicatorSetting(tokenCountStatusBarItem);
             }
-            if (e.affectsConfiguration("opencodego.showUsageInTooltip") || e.affectsConfiguration("opencodego.usageRefreshInterval")) {
+            if (e.affectsConfiguration("piiaiproxy.showUsageInTooltip") || e.affectsConfiguration("piiaiproxy.usageRefreshInterval")) {
                 if (isThirdPartyTokenIndicatorEnabled()) {
                     startUsagePolling();
                     updateStatusBarGoUsageText(tokenCountStatusBarItem);
@@ -233,6 +238,8 @@ function resetCumulativeCounters(): void {
     cumulativeOutputTokens = 0;
     cumulativeCacheHitTokens = 0;
     cumulativeCacheMissTokens = 0;
+    lastRequestTokensPerSecond = null;
+    lastRequestGenerationTokensPerSecond = null;
 }
 
 /**
@@ -247,6 +254,29 @@ export function recordUsage(usage: StreamUsage): void {
     if (usage.cacheMissTokens !== undefined) {
         cumulativeCacheMissTokens += usage.cacheMissTokens;
     }
+}
+
+/**
+ * Record the throughput of the request that just finished for the tooltip.
+ *
+ * `durationMs` is end-to-end (request start to completion);
+ * `generationDurationMs` starts at the first streamed output part and excludes
+ * time-to-first-token. Requests without measurable output clear the metric so
+ * the tooltip never shows a stale throughput.
+ */
+export function recordRequestThroughput(
+    usage: StreamUsage | undefined,
+    timing: { durationMs: number; generationDurationMs: number | null }
+): void {
+    const outputTokens = usage?.completionTokens;
+    const tokensPerSecond = computeTokensPerSecond(outputTokens, timing.durationMs);
+    if (tokensPerSecond === null || !outputTokens) {
+        lastRequestTokensPerSecond = null;
+        lastRequestGenerationTokensPerSecond = null;
+        return;
+    }
+    lastRequestTokensPerSecond = tokensPerSecond;
+    lastRequestGenerationTokensPerSecond = computeTokensPerSecond(outputTokens, timing.generationDurationMs);
 }
 
 /**
@@ -286,8 +316,8 @@ function appendGoUsageTooltipLines(lines: string[]): void {
 
 /**
  * Update the status bar tooltip with cumulative input/output token counts,
- * DeepSeek cache info (if available) and OpenCode Go plan usage (if enabled
- * and data is cached).
+ * DeepSeek cache info (if available), the last request's throughput and
+ * OpenCode Go plan usage (if enabled and data is cached).
  */
 export function updateCumulativeTooltip(statusBarItem: vscode.StatusBarItem): void {
     const arrowUp = "\u2191";
@@ -309,6 +339,16 @@ export function updateCumulativeTooltip(statusBarItem: vscode.StatusBarItem): vo
     // Line 2: cumulative output
     lines.push(`${arrowDown} ${formatTokenCount(cumulativeOutputTokens)}`);
 
+    // Line 3: throughput of the last completed request (both bases)
+    if (lastRequestTokensPerSecond !== null) {
+        const generation = lastRequestGenerationTokensPerSecond;
+        lines.push(
+            generation !== null
+                ? `⚡ ${l10nFormat("Last request: {0} tok/s generation, {1} tok/s end-to-end", formatTokensPerSecond(generation), formatTokensPerSecond(lastRequestTokensPerSecond))}`
+                : `⚡ ${l10nFormat("Last request: {0} tok/s end-to-end", formatTokensPerSecond(lastRequestTokensPerSecond))}`
+        );
+    }
+
     // Section 3: OpenCode Go plan usage (optional)
     appendGoUsageTooltipLines(lines);
 
@@ -323,7 +363,7 @@ export async function refreshGoUsageNow(): Promise<GoUsageResult | null> {
     if (!usageSecrets || !usageStatusBarItem) {
         return null;
     }
-    const apiKey = await usageSecrets.get("opencodego.apiKey");
+    const apiKey = await usageSecrets.get("piiaiproxy.apiKey");
     if (!apiKey) {
         return null;
     }

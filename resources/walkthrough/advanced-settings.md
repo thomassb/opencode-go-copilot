@@ -7,4 +7,4 @@ Customize your OpenCode Go experience through the extension settings:
 - **Git Commit**: Customize commit message language, prompt, and style reference settings.
 - **Token Indicator**: Control the advanced token counter in the status bar.
 
-[Open Settings](command:opencodego.openSettings)
+[Open Settings](command:piiaiproxy.openSettings)

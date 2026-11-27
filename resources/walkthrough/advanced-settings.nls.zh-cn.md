@@ -7,4 +7,4 @@
 - **Git 提交**：自定义提交消息语言、提示词和风格参考设置。
 - **Token 指示器**：控制状态栏中的高级 Token 计数器。
 
-[打开设置](command:opencodego.openSettings)
+[打开设置](command:piiaiproxy.openSettings)

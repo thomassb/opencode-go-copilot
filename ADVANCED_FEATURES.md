@@ -14,8 +14,9 @@ The status bar shows your OpenCode Go plan usage for the current 5-hour window (
 
 - **Plan usage**: 5-hour / weekly / monthly utilization and the 5-hour window reset countdown.
 - **Token usage**: cumulative input/output token counts, plus the cumulative cache hit count and cache hit rate for models that return cache metrics in an OpenAI-compatible format.
+- **Throughput**: output tokens per second for the last request, reported both for pure generation (first output part to completion) and end-to-end (request start to completion).
 
-Click the status bar item or run `OpenCodeGo: Check OpenCode Go Usage` to refresh immediately. The tooltip usage section and the background refresh interval are controlled by `opencodego.showUsageInTooltip` (default `true`) and `opencodego.usageRefreshInterval` (default 5 minutes). The advanced token indicator can be disabled with `opencodego.enableThirdPartyTokenIndicator` (default `true`); the native Copilot token indicator always stays visible.
+Click the status bar item or run `OpenCodeGo: Check OpenCode Go Usage` to refresh immediately. The tooltip usage section and the background refresh interval are controlled by `piiaiproxy.showUsageInTooltip` (default `true`) and `piiaiproxy.usageRefreshInterval` (default 5 minutes). The advanced token indicator can be disabled with `piiaiproxy.enableThirdPartyTokenIndicator` (default `true`); the native Copilot token indicator always stays visible.
 
 ![status bar usage and token tooltip](/assets/screenshots/status_bar_usage.png)
 
@@ -25,7 +26,7 @@ Click the status bar item or run `OpenCodeGo: Check OpenCode Go Usage` to refres
 
 Click the **magic wand** button in the Source Control (SCM) panel to auto-generate a commit message.
 
-You can configure the model, language, number of recent commits to reference, and whether to attach context files. The button can be hidden with `opencodego.enableCommitGeneration` (default `true`).
+You can configure the model, language, number of recent commits to reference, and whether to attach context files. The button can be hidden with `piiaiproxy.enableCommitGeneration` (default `true`).
 
 ### Model Temperature Presets
 
@@ -43,7 +44,7 @@ Built-in presets (the default is `default`):
 
 The `default` preset sends neither `temperature` nor `top_p`, so every model keeps its own provider default — matching OpenCode, which no longer sends a temperature. Pick another preset only when you want to override it.
 
-You can also configure `opencodego.temperature` and `opencodego.top_p` directly in `settings.json` (requires `opencodego.modelPreset` set to `"custom"`).
+You can also configure `piiaiproxy.temperature` and `piiaiproxy.top_p` directly in `settings.json` (requires `piiaiproxy.modelPreset` set to `"custom"`).
 
 ### Extended Vision Understanding
 
@@ -55,9 +56,9 @@ You can configure the vision model and whether to enable thinking when describin
 
 The model list is driven by the [models.dev](https://models.dev) catalog. Protocol, context length, vision, reasoning options and endpoints are resolved automatically from adapter metadata, so new models appear without an extension update.
 
-- `opencodego.enableAutoModelDiscovery` (default `true`) filters the picker to models actually available on the API; disable it to list every catalog model.
-- `opencodego.showDeprecatedModels` (default `false`) reveals models marked as deprecated in the catalog.
-- `opencodego.modelsDevUpdateInterval` (default `60000` ms) sets how often model updates are checked.
+- `piiaiproxy.enableAutoModelDiscovery` (default `true`) filters the picker to models actually available on the API; disable it to list every catalog model.
+- `piiaiproxy.showDeprecatedModels` (default `false`) reveals models marked as deprecated in the catalog.
+- `piiaiproxy.modelsDevUpdateInterval` (default `60000` ms) sets how often model updates are checked.
 - Run `OpenCodeGo: Update OpenCode Go Model List (forced)` to refresh the list manually.
 
 ### Proxy / Gateway (Advanced)
@@ -72,8 +73,9 @@ Advanced users can route inference requests (chat and Git commit message generat
 
 - **套餐用量**：5 小时 / 周 / 月三个窗口的使用率与 5 小时窗口的重置倒计时。
 - **Token 用量**：累计输入/输出 Token 量；当模型接口以 OpenAI 兼容格式返回缓存数据时，还会显示**累计缓存命中量**与**缓存命中率**。
+- **吞吐**：最近一次请求的输出 Token/秒，分别显示纯生成速度（首个输出 part 到结束）与端到端速度（请求开始到结束）。
 
-点击状态栏条目或运行 `OpenCodeGo: 查询 OpenCode Go 用量` 命令可立即刷新。tooltip 中的用量区块与后台刷新间隔由 `opencodego.showUsageInTooltip`（默认开启）和 `opencodego.usageRefreshInterval`（默认 5 分钟）控制。可通过 `opencodego.enableThirdPartyTokenIndicator`（默认开启）关闭高级 Token 指示器；Copilot 原生 Token 指示器不受影响。
+点击状态栏条目或运行 `OpenCodeGo: 查询 OpenCode Go 用量` 命令可立即刷新。tooltip 中的用量区块与后台刷新间隔由 `piiaiproxy.showUsageInTooltip`（默认开启）和 `piiaiproxy.usageRefreshInterval`（默认 5 分钟）控制。可通过 `piiaiproxy.enableThirdPartyTokenIndicator`（默认开启）关闭高级 Token 指示器；Copilot 原生 Token 指示器不受影响。
 
 ![状态栏套餐用量与 Token 提示](/assets/screenshots/status_bar_usage.png)
 
@@ -83,7 +85,7 @@ Advanced users can route inference requests (chat and Git commit message generat
 
 在源代码管理（SCM）面板中点击魔法棒按钮，自动生成 Git 提交消息。
 
-可在配置里配置使用的模型、语言、参考的最近提交数量以及是否附加上下文文件。可通过 `opencodego.enableCommitGeneration`（默认开启）隐藏该按钮。
+可在配置里配置使用的模型、语言、参考的最近提交数量以及是否附加上下文文件。可通过 `piiaiproxy.enableCommitGeneration`（默认开启）隐藏该按钮。
 
 ### 模型温度预设
 
@@ -101,7 +103,7 @@ Advanced users can route inference requests (chat and Git commit message generat
 
 「默认」档位不发送 `temperature` 与 `top_p`，各模型沿用自身上游默认值，与 OpenCode 不再主动发送温度的行为一致。只有在需要覆盖模型默认值时才选择其他档位。
 
-也可在 `settings.json` 中直接配置 `opencodego.temperature` 和 `opencodego.top_p`（需将 `opencodego.modelPreset` 设为 `"custom"`）。
+也可在 `settings.json` 中直接配置 `piiaiproxy.temperature` 和 `piiaiproxy.top_p`（需将 `piiaiproxy.modelPreset` 设为 `"custom"`）。
 
 ### 扩展视觉理解
 
@@ -113,9 +115,9 @@ Advanced users can route inference requests (chat and Git commit message generat
 
 模型列表由 [models.dev](https://models.dev) 目录驱动，协议、上下文长度、视觉能力、思考档位与端点等元数据均自动从适配器信息解析，新模型无需更新扩展即可出现。
 
-- `opencodego.enableAutoModelDiscovery`（默认开启）会按 API 实际可用的模型过滤选择器；关闭后显示目录中的全部模型。
-- `opencodego.showDeprecatedModels`（默认关闭）显示目录中标记为已弃用的模型。
-- `opencodego.modelsDevUpdateInterval`（默认 `60000` 毫秒）控制模型更新检查的缓存间隔。
+- `piiaiproxy.enableAutoModelDiscovery`（默认开启）会按 API 实际可用的模型过滤选择器；关闭后显示目录中的全部模型。
+- `piiaiproxy.showDeprecatedModels`（默认关闭）显示目录中标记为已弃用的模型。
+- `piiaiproxy.modelsDevUpdateInterval`（默认 `60000` 毫秒）控制模型更新检查的缓存间隔。
 - 运行 `OpenCodeGo: 更新 OpenCode Go 模型列表 (强制)` 命令可手动刷新。
 
 ### 代理 / 网关（高级）

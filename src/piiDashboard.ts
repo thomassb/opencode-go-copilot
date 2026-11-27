@@ -9,7 +9,7 @@ export interface PiiRedactionEvent {
     findings: PiiFinding[];
 }
 
-const STATE_KEY = "opencodego.piiRedactionEvents";
+const STATE_KEY = "piiaiproxy.piiRedactionEvents";
 const MAX_EVENTS = 500;
 
 let _state: vscode.Memento | undefined;
@@ -37,7 +37,7 @@ export function initPiiDashboard(context: vscode.ExtensionContext): vscode.Statu
 
     _statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90);
     _statusBarItem.name = "PII Redaction";
-    _statusBarItem.command = "opencodego.openPiiDashboard";
+    _statusBarItem.command = "piiaiproxy.openPiiDashboard";
     context.subscriptions.push(_statusBarItem);
     refreshStatusBar();
     _statusBarItem.show();
@@ -150,7 +150,7 @@ export async function openPiiDashboard(context: vscode.ExtensionContext): Promis
         return;
     }
     _panel = vscode.window.createWebviewPanel(
-        "opencodegoPiiDashboard",
+        "piiaiproxyPiiDashboard",
         "PII Redaction Dashboard",
         vscode.ViewColumn.One,
         { enableScripts: true, retainContextWhenHidden: true }

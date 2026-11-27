@@ -148,7 +148,7 @@ async function generateCommitMsgForRepository(secrets: vscode.SecretStorage, rep
 }
 
 async function ensureApiKey(secrets: vscode.SecretStorage): Promise<string | undefined> {
-    let apiKey = await secrets.get("opencodego.apiKey");
+    let apiKey = await secrets.get("piiaiproxy.apiKey");
 
     if (!apiKey) {
         const entered = await vscode.window.showInputBox({
@@ -159,7 +159,7 @@ async function ensureApiKey(secrets: vscode.SecretStorage): Promise<string | und
         });
         if (entered && entered.trim()) {
             apiKey = entered.trim();
-            await secrets.store("opencodego.apiKey", apiKey);
+            await secrets.store("piiaiproxy.apiKey", apiKey);
         }
     }
 
@@ -170,15 +170,15 @@ async function performCommitMsgGeneration(secrets: vscode.SecretStorage, gitDiff
     const startTime = Date.now();
     let modelId: string | undefined;
     try {
-        vscode.commands.executeCommand("setContext", "opencodego.isGeneratingCommit", true);
+        vscode.commands.executeCommand("setContext", "piiaiproxy.isGeneratingCommit", true);
         const config = vscode.workspace.getConfiguration();
 
-        const customSystemPrompt = config.get<string>("opencodego.commitMessagePrompt", "");
+        const customSystemPrompt = config.get<string>("piiaiproxy.commitMessagePrompt", "");
         let systemPrompt = customSystemPrompt || DEFAULT_PROMPT.system;
 
         // Fetch recent commits for style reference
-        const recentCommitsCount = config.get<number>("opencodego.recentCommitsCount", 10);
-        const includeCommitDiff = config.get<boolean>("opencodego.commitIncludeCommitDiff", false);
+        const recentCommitsCount = config.get<number>("piiaiproxy.recentCommitsCount", 10);
+        const includeCommitDiff = config.get<boolean>("piiaiproxy.commitIncludeCommitDiff", false);
         if (recentCommitsCount > 0 && repoPath) {
             const recentCommits = await getRecentCommits(repoPath, recentCommitsCount, { includeDiff: includeCommitDiff });
             if (recentCommits) {
@@ -192,7 +192,7 @@ async function performCommitMsgGeneration(secrets: vscode.SecretStorage, gitDiff
         const prompts: string[] = [];
 
         // Attach AGENTS.md and README.md context
-        const attachContextFiles = config.get<boolean>("opencodego.commitAttachContextFiles", true);
+        const attachContextFiles = config.get<boolean>("piiaiproxy.commitAttachContextFiles", true);
         if (attachContextFiles && repoPath) {
             const contextFiles = ["AGENTS.md", "README.md"];
             for (const fileName of contextFiles) {
@@ -224,7 +224,7 @@ async function performCommitMsgGeneration(secrets: vscode.SecretStorage, gitDiff
         const prompt = prompts.join("\n\n");
 
         // Use model from config or default to deepseek-v4.1-flash
-        const commitModelId = config.get<string>("opencodego.commitModel", "deepseek-v4.1-flash");
+        const commitModelId = config.get<string>("piiaiproxy.commitModel", "deepseek-v4.1-flash");
         // Fetch full model config (apiMode, max_completion_tokens, extra, etc.)
         // Shallow copy to avoid mutating the shared resolved config.
         const selectedModel: OpenCodeGoModelItem = {
@@ -257,7 +257,7 @@ async function performCommitMsgGeneration(secrets: vscode.SecretStorage, gitDiff
         }
 
         // Apply language instruction: auto mode lets the model infer from style reference
-        const commitLanguage = config.get<string>("opencodego.commitLanguage", "auto");
+        const commitLanguage = config.get<string>("piiaiproxy.commitLanguage", "auto");
         if (commitLanguage !== "auto") {
             systemPrompt += ` Generate commit message in ${commitLanguage}.`;
         }
@@ -299,13 +299,13 @@ async function performCommitMsgGeneration(secrets: vscode.SecretStorage, gitDiff
         logger.error("commit.error", { modelId: modelId ?? "unknown", error: errorMessage });
         vscode.window.showErrorMessage(`${l10n("Failed to generate commit message:")} ${errorMessage}`);
     } finally {
-        vscode.commands.executeCommand("setContext", "opencodego.isGeneratingCommit", false);
+        vscode.commands.executeCommand("setContext", "piiaiproxy.isGeneratingCommit", false);
     }
 }
 
 export function abortCommitGeneration() {
     commitGenerationAbortController?.abort();
-    vscode.commands.executeCommand("setContext", "opencodego.isGeneratingCommit", false);
+    vscode.commands.executeCommand("setContext", "piiaiproxy.isGeneratingCommit", false);
 }
 
 function extractCommitMessage(str: string): string {

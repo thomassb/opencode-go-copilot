@@ -12,10 +12,10 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| **Chat 模型提供商** | 实现 `LanguageModelChatProvider` 接口，向 VS Code 注册为 `opencodego` 厂商 |
+| **Chat 模型提供商** | 实现 `LanguageModelChatProvider` 接口，向 VS Code 注册为 `piiaiproxy` 厂商 |
 | **多模型支持** | 模型列表完全由 `models.dev` 目录驱动（`catalog.json` 的 `opencode-go` 服务商），覆盖 GLM、Kimi、DeepSeek、MiMo、MiniMax、Qwen 等全系列模型（含 gpt-5.6-luna、grok-4.5、hy3、qwen3.8-max 等新模型），统一通过推理强度选择器切换思考模式。元数据（上下文长度、视觉、思考模式、温度支持、API 端点等）全部自动获取，无需硬编码模型列表 |
-| **自动模型发现** | 模型列表以 `models.dev` 目录为唯一数据源（1 分钟 TTL 缓存，兼作启动并发激活去重）。通过 `opencodego.enableAutoModelDiscovery` 配置（默认开启）控制是否从 `/zen/go/v1/models` 获取实际可用列表过滤模型选择器（不可用模型隐藏，API 不可用则显示目录全量）。服务商 URL、模型列表、参数（含 `reasoning_options` 思考强度）均从目录自动获取；API 不可用时目录不可用的降级为空列表，待下次拉取恢复 |
-| **目录容灾回退** | 目录获取采用三级回退链：官方 `models.dev`（10 秒超时）→ 镜像（`opencodego.modelsDevMirrorUrl`，默认 `https://modelsdev-mirror.onesoft.top/catalog.json`，30 秒超时，请求头携带 `platform: opencode-go-copilot` 及可选 `x-mirror-token`）→ 硬编码兜底目录快照。镜像/兜底命中时按 1 分钟间隔持续重试官方源，官方恢复后自动切回 |
+| **自动模型发现** | 模型列表以 `models.dev` 目录为唯一数据源（1 分钟 TTL 缓存，兼作启动并发激活去重）。通过 `piiaiproxy.enableAutoModelDiscovery` 配置（默认开启）控制是否从 `/zen/go/v1/models` 获取实际可用列表过滤模型选择器（不可用模型隐藏，API 不可用则显示目录全量）。服务商 URL、模型列表、参数（含 `reasoning_options` 思考强度）均从目录自动获取；API 不可用时目录不可用的降级为空列表，待下次拉取恢复 |
+| **目录容灾回退** | 目录获取采用三级回退链：官方 `models.dev`（10 秒超时）→ 镜像（`piiaiproxy.modelsDevMirrorUrl`，默认 `https://modelsdev-mirror.onesoft.top/catalog.json`，30 秒超时，请求头携带 `platform: pii-ai-proxy-copilot` 及可选 `x-mirror-token`）→ 硬编码兜底目录快照。镜像/兜底命中时按 1 分钟间隔持续重试官方源，官方恢复后自动切回 |
 | **四 API 模式** | 根据 `models.dev` 的模型级 `provider.npm`（缺失时继承服务商 `npm`）区分 **OpenAI 兼容格式** (`/chat/completions`)、**OpenAI Responses 格式** (`/responses`)、**Anthropic 格式** (`/v1/messages`) 和 **Google Gemini 原生格式** (`/models/{model}:streamGenerateContent?alt=sse`)；旧目录缺少适配器信息时才使用 family 启发式兜底 |
 | **流式推理** | 支持 SSE (Server-Sent Events) 流式响应，实时输出文本和工具调用 |
 | **Thinking/推理** | 支持模型的推理过程展示 ("thinking" 状态)，包括 XML think 块解析 |
@@ -23,11 +23,11 @@
 | **图片代理 (Tool-based)** | 为不支持视觉的模型注入 `ask_image` 工具，模型可自主选择调用视觉模型（默认 Qwen3.6-Plus）回答关于图片的具体问题，支持多轮 API 请求完成"调用工具→提问→获取答案→继续回答"的完整流程。与旧版 `describe_image` 不同，`ask_image` 允许模型针对图片提出具体问题（如"按钮是什么颜色？"），视觉模型会针对性回答。每次内部视觉调用完成后还会输出专用 MIME 的 `LanguageModelDataPart`，下一轮从该记录重建标准 tool call + tool result，保持跨轮上下文。视觉模型 ID、查询提示词和思考模式均可通过设置配置；视觉代理会在同一个 thinking 块中显示"正在根据图片提问：[问题]"并实时追加视觉模型流式输出 |
 | **MCP 工具图片支持** | 完整支持 MCP 工具（如 Chrome DevTools `take_screenshot`、photoshop-mcp 等）返回的图片：`type: image`/带 blob 的 `resource` 直接以图片 data part 接收；`resource`/`resource_link`（无 blob）则以 `application/vnd.code.resource-link` data part 接收，扩展会解析其中的 URI 并通过 `vscode.workspace.fs.readFile` 读取实际图片字节（VS Code 为 `vscode-chat-response-resource://` 注册了文件系统提供者）。视觉模型直接收到图片（image_url/image block），非视觉模型存入 `_localImages` 供 `ask_image` 代理使用；解析失败时以文本形式提示 URI |
 | **Token 计数** | 使用 `o200k_base` tiktoken 分词器精确统计 token 用量 |
-| **状态栏** | 实时显示当前会话 token 使用量、累计用量、缓存命中率 |
-| **请求用量日志** | 每次请求结束在 OpenCodeGo 输出通道记录一条 `request.end` 日志，包含输入 token、缓存命中 token、缓存未命中 token、输出 token 与缓存命中率（`cachedTokens / inputTokens` 百分比，保留一位小数），覆盖 OpenAI Chat Completions / Responses / Anthropic 三种协议与客户端估算回退路径（issue #141） |
+| **状态栏** | 实时显示当前会话 token 使用量、累计用量、缓存命中率与最近一次请求的生成/端到端吞吐（tok/s） |
+| **请求用量日志** | 每次请求结束在 OpenCode Go PII AI Proxy 输出通道记录一条 `request.end` 日志，包含输入 token、缓存命中 token、缓存未命中 token、输出 token、缓存命中率（`cachedTokens / inputTokens` 百分比，保留一位小数）、首个输出延迟（`timeToFirstTokenMs`）、生成耗时（`generationDurationMs`）以及纯生成/端到端吞吐（`generationTokensPerSecond` / `outputTokensPerSecond`），覆盖四种 apiMode 与客户端估算回退路径（issue #141） |
 | **原生 Token 指示器** | 始终启用，向 Copilot Chat 原生 Token 指示器报告 token 用量。通过发送 MIME 类型为 `usage` 的 `LanguageModelDataPart`（TextEncoder 编码 JSON）实现，无需自建状态栏。依赖 VS Code/Copilot Chat 1.116+ 对外部模型 `usage` data part 的识别 |
-| **高级 Token 指示器** | 可通过 `opencodego.enableThirdPartyTokenIndicator` 配置（默认开启）控制 VS Code 状态栏中的高级Token计数器。状态栏主文本显示 Go 套餐用量（见下），累计 Token 信息展示在悬停提示中。关闭后仅显示原生指示器 |
-| **套餐用量监控** | 从官方用量端点 `GET /zen/go/v1/usage`（2026-08-11 上线，anomalyco/opencode#16513）拉取 Go 套餐用量：5 小时滚动 / 周 / 月三个窗口的使用率与重置时间，以及 `useBalance` 余额回退标志。状态栏主文本默认显示 5H 窗口用量（`$(symbol-numeric) Go 5H 65%`，无数据时 `Go --`）；悬停提示中展示三窗口明细与 5h 窗口重置倒计时（`opencodego.showUsageInTooltip` 控制 tooltip 区块，默认开启），后台按 `opencodego.usageRefreshInterval` 间隔轮询（默认 5 分钟，1-60 可调）；点击状态栏条目或运行 `opencodego.checkUsage` 命令可强制立即刷新并弹窗显示摘要。无 API Key 时不轮询，401（无 Go 套餐）与网络失败均静默降级、仅记录日志，响应字段名宽容解析（`percent`/`usagePercent`、`resetsAt`/`resetInSec` 双兼容） |
+| **高级 Token 指示器** | 可通过 `piiaiproxy.enableThirdPartyTokenIndicator` 配置（默认开启）控制 VS Code 状态栏中的高级Token计数器。状态栏主文本显示 Go 套餐用量（见下），累计 Token 信息与最近一次请求的生成/端到端 tok/s 展示在悬停提示中。关闭后仅显示原生指示器 |
+| **套餐用量监控** | 从官方用量端点 `GET /zen/go/v1/usage`（2026-08-11 上线，anomalyco/opencode#16513）拉取 Go 套餐用量：5 小时滚动 / 周 / 月三个窗口的使用率与重置时间，以及 `useBalance` 余额回退标志。状态栏主文本默认显示 5H 窗口用量（`$(symbol-numeric) Go 5H 65%`，无数据时 `Go --`）；悬停提示中展示三窗口明细与 5h 窗口重置倒计时（`piiaiproxy.showUsageInTooltip` 控制 tooltip 区块，默认开启），后台按 `piiaiproxy.usageRefreshInterval` 间隔轮询（默认 5 分钟，1-60 可调）；点击状态栏条目或运行 `piiaiproxy.checkUsage` 命令可强制立即刷新并弹窗显示摘要。无 API Key 时不轮询，401（无 Go 套餐）与网络失败均静默降级、仅记录日志，响应字段名宽容解析（`percent`/`usagePercent`、`resetsAt`/`resetInSec` 双兼容） |
 | **Git 提交消息生成** | 一键生成 Conventional Commit 格式的 Git 提交消息，支持 `auto` 语言模式自动从历史提交检测语言 |
 | **多仓库支持** | 支持多根工作区 (multi-root) 中多个 Git 仓库的提交消息生成 |
 | **模型预设** | 支持通过命令面板快速切换 temperature/top_p 预设（默认 Default 不发送温度参数，另有 Precise/Balanced/Creative/Extra Creative），也支持手动自定义输入 |
@@ -35,12 +35,12 @@
 | **重试机制** | 可配置的指数退避重试策略，应对网络抖动和限流 (429) |
 | **请求延迟** | 可配置的请求间隔延迟，避免触发 API 限流 |
 | **超时控制** | 可配置的请求超时时间（默认 10 分钟） |
-| **推理 Base URL 覆盖 (代理)** | 通过 `opencodego.setInferenceBaseUrl` 命令将推理请求（聊天与 Git 提交消息生成）的 Base URL 覆盖为自建代理/网关地址（可观测性、多 Key 路由、压缩等）。命令先在命令框（QuickPick）中显示兼容性要求（协议、路径、模型 ID、请求头必须与官方端点完全一致）与「我已知晓」/「取消」选项，选择「我已知晓」后才进入输入框；留空可清除覆盖。设置写入 machine 作用域的 `opencodego.inferenceBaseUrl`（不随设置同步），仅影响推理请求，用量查询与模型列表仍访问官方地址 |
+| **推理 Base URL 覆盖 (代理)** | 通过 `piiaiproxy.setInferenceBaseUrl` 命令将推理请求（聊天与 Git 提交消息生成）的 Base URL 覆盖为自建代理/网关地址（可观测性、多 Key 路由、压缩等）。命令先在命令框（QuickPick）中显示兼容性要求（协议、路径、模型 ID、请求头必须与官方端点完全一致）与「我已知晓」/「取消」选项，选择「我已知晓」后才进入输入框；留空可清除覆盖。设置写入 machine 作用域的 `piiaiproxy.inferenceBaseUrl`（不随设置同步），仅影响推理请求，用量查询与模型列表仍访问官方地址 |
 | **HTTP 安全检查** | 始终强制校验 Base URL：拒绝非 HTTP 协议；针对 `http:` 协议仅允许 localhost、127.0.0.1、::1、192.168.*、10.*、0.0.0.0 等本地/私有网络地址，远程端点强制使用 HTTPS |
-| **出站请求脱敏** | 默认启用 `opencodego.enablePiiRedaction`，在所有 OpenAI、Responses、Anthropic 与 Gemini 请求序列化前递归移除邮箱、私网 IP、电话、身份证/信用卡格式、Bearer/JWT/私钥及常见 API Key；可通过 `opencodego.piiRedactionReplacement` 更换占位符，并通过 `opencodego.piiRedactionCustomPatterns` 添加自定义正则 |
-| **PII 脱敏仪表板** | 状态栏与 `opencodego.openPiiDashboard` 告警命令展示脱敏请求数、脱敏次数、类别分布及最近事件；事件只记录类别、请求 JSON 路径、模型、API 模式与时间，不保存原始 PII 或脱敏后值 |
+| **出站请求脱敏** | 默认启用 `piiaiproxy.enablePiiRedaction`，在所有 OpenAI、Responses、Anthropic 与 Gemini 请求序列化前递归移除邮箱、私网 IP、电话、身份证/信用卡格式、Bearer/JWT/私钥及常见 API Key；可通过 `piiaiproxy.piiRedactionReplacement` 更换占位符，并通过 `piiaiproxy.piiRedactionCustomPatterns` 添加自定义正则。聊天请求、视觉代理轮次与 Git 提交消息生成统一走 `redactOutboundRequestPayload()`：每次扫描记录 `request.piiScan`（debug，含 enabled/redactionCount/findings），命中时记录 `request.piiRedacted`（info）并写入仪表板 |
+| **PII 脱敏仪表板** | 状态栏与 `piiaiproxy.openPiiDashboard` 告警命令展示脱敏请求数、脱敏次数、类别分布及最近事件；事件只记录类别、请求 JSON 路径、模型、API 模式与时间，不保存原始 PII 或脱敏后值 |
 | **立即取消** | 取消请求时通过 `reader.cancel()` 立即中断流式读取，停止后台接收 |
-| **视觉代理配置** | 支持通过设置 `opencodego.visionProxyModel`、`opencodego.visionProxyThinking` 配置图片代理所使用的视觉模型和思考模式。`opencodego.visionProxyThinking` 默认关闭，关闭时内部请求通过 `modelOptions.thinking={ type: false }` / `reasoning_effort="disabled"` 禁用视觉模型思考，最终 OpenAI 兼容请求体发送 `thinking: { type: false }` |
+| **视觉代理配置** | 支持通过设置 `piiaiproxy.visionProxyModel`、`piiaiproxy.visionProxyThinking` 配置图片代理所使用的视觉模型和思考模式。`piiaiproxy.visionProxyThinking` 默认关闭，关闭时内部请求通过 `modelOptions.thinking={ type: false }` / `reasoning_effort="disabled"` 禁用视觉模型思考，最终 OpenAI 兼容请求体发送 `thinking: { type: false }` |
 | **安装欢迎页 (Walkthrough)** | 首次安装且未配置 API Key 时自动打开引导向导，指引用户设置 API Key 和打开语言模型管理器。包含 3 个步骤：设置 API Key、显示模型、高级设置。通过 `onStartupFinished` 激活事件确保在 VS Code 启动后立即检测 |
 
 ### 1.3 模型清单
@@ -51,7 +51,7 @@
 
 | 服务商 (Provider) | 来源 | 过滤规则 | 分组 (family) |
 | --- | --- | --- | --- |
-| `opencode-go`（OpenCode Go） | `catalog.json` → `providers["opencode-go"].models` | 可选按 API `/models` 列表过滤可用性 | `OpenCodeGo` |
+| `opencode-go`（OpenCode Go） | `catalog.json` → `providers["opencode-go"].models` | 可选按 API `/models` 列表过滤可用性 | `piiaiproxy` |
 
 > Go 服务商当前收录模型包括但不限于：`glm-5/5.1/5.2/5.3/5.3-flash`、`kimi-k3/k2.5/k2.6/k2.7-code`、`deepseek-v4-pro/flash`、`mimo-v2-pro/omni/v2.5-pro/v2.5`、`minimax-m3/m2.7/m2.5`、`qwen3.5/3.6/3.7-plus`、`qwen3.7-max`、`qwen3.8-max`、`gpt-5.6-luna`、`grok-4.5`、`claude-haiku-5-5`、`hy3`、`gemini-4-argon-contributor` 等。实际显示取决于目录收录与 API 可用性。
 > 兜底快照：`src/hardcodedModelList.ts` 内置 2026-10-18 的官方目录快照，含 opencode-go（32 个）的**完整模型元数据**（limit、cost、reasoning_options、attachment、modalities 等），仅作官方目录与镜像均不可达时的最后防线。发布构建（`.github/workflows/release.yml`）会先运行 `scripts/update-hardcoded-catalog.mjs` 自动刷新该快照（拉取官方目录 → 提取服务商 → 重写文件），失败时保留旧快照不阻断构建；数据有变化时随版本号变更在同一 commit 推送。
@@ -128,26 +128,26 @@ activate(context)
   ├── TokenizerManager.initialize()         ← 加载 o200k_base.tiktoken
   ├── initStatusBar()                       ← 创建状态栏条目
   ├── new OpenCodeGoChatModelProvider()      ← 创建 Provider 实例
-  ├── vscode.lm.registerLanguageModelChatProvider("opencodego", provider)
+  ├── vscode.lm.registerLanguageModelChatProvider("piiaiproxy", provider)
   ├── 预热模型发现 (非阻塞 fire-and-forget)  ← 每次激活刷新模型列表（先 models.dev 后模型列表，1 分钟 TTL 去重并发激活）
   ├── 注册命令:
-  │   ├── opencodego.setApiKey                ← 设置 API Key
-  │   ├── opencodego.getApiKey                ← 打开 OpenCode AI 官网获取 Key
-  │   ├── opencodego.openSettings             ← 打开扩展设置页
-  │   ├── opencodego.updateModelList          ← 强制更新模型列表
-  │   ├── opencodego.resetSessionRouting      ← 重置会话路由（使用新会话 ID）
-  │   ├── opencodego.setInferenceBaseUrl      ← 设置代理 Base URL（先在命令框确认兼容性，再输入地址）
-  │   ├── opencodego.generateGitCommitMessage ← 生成提交消息
-  │   ├── opencodego.abortGitCommitMessage    ← 中止生成
-  │   ├── opencodego.setModelPreset           ← 设置模型预设
-  │   └── opencodego.checkUsage              ← 查询/刷新 Go 套餐用量
+  │   ├── piiaiproxy.setApiKey                ← 设置 API Key
+  │   ├── piiaiproxy.getApiKey                ← 打开 OpenCode AI 官网获取 Key
+  │   ├── piiaiproxy.openSettings             ← 打开扩展设置页
+  │   ├── piiaiproxy.updateModelList          ← 强制更新模型列表
+  │   ├── piiaiproxy.resetSessionRouting      ← 重置会话路由（使用新会话 ID）
+  │   ├── piiaiproxy.setInferenceBaseUrl      ← 设置代理 Base URL（先在命令框确认兼容性，再输入地址）
+  │   ├── piiaiproxy.generateGitCommitMessage ← 生成提交消息
+  │   ├── piiaiproxy.abortGitCommitMessage    ← 中止生成
+  │   ├── piiaiproxy.setModelPreset           ← 设置模型预设
+  │   └── piiaiproxy.checkUsage              ← 查询/刷新 Go 套餐用量
   ├── showWelcomeIfNeeded()                 ← 首次安装时显示欢迎向导
   └── 注册 dispose 清理
 ```
 
-> **Agents 窗口的激活前置条件**：VS Code 的 Agents 窗口（sessions window）只运行满足下列任一条件的扩展 —— ① 被 `product.json` 的 `sessionsWindowAllowedExtensions` 收录；② 用户在 `extensions.supportAgentsWindow` 中为扩展 ID 显式开启；③ 扩展在 `package.json` 中声明 `capabilities.agentsWindow.supported`。本扩展采用 ③（`package.json` 的 `capabilities.agentsWindow.supported: true`），否则 `activate()` 在 Agents 窗口内永远不会被调用，`opencodego` 的 `contributes.languageModelChatProviders` 注册也不会发生 —— 此时模型仅仅因为另一个编辑器窗口顺带运行了本扩展、经由 Agent Host 的 BYOK 桥接才出现在 Agents 窗口，一旦没有这样的窗口就会静默消失且无法重新选中（#161）。
+> **Agents 窗口的激活前置条件**：VS Code 的 Agents 窗口（sessions window）只运行满足下列任一条件的扩展 —— ① 被 `product.json` 的 `sessionsWindowAllowedExtensions` 收录；② 用户在 `extensions.supportAgentsWindow` 中为扩展 ID 显式开启；③ 扩展在 `package.json` 中声明 `capabilities.agentsWindow.supported`。本扩展采用 ③（`package.json` 的 `capabilities.agentsWindow.supported: true`），否则 `activate()` 在 Agents 窗口内永远不会被调用，`piiaiproxy` 的 `contributes.languageModelChatProviders` 注册也不会发生 —— 此时模型仅仅因为另一个编辑器窗口顺带运行了本扩展、经由 Agent Host 的 BYOK 桥接才出现在 Agents 窗口，一旦没有这样的窗口就会静默消失且无法重新选中（#161）。
 >
-> `capabilities.untrustedWorkspaces` 有意保持未声明：VS Code 对声明了 `main` 却未声明该字段的扩展默认按「受限模式不支持」处理，因此受限模式下的现有行为不变；若要放开，需同时用 `restrictedConfigurations` 限制 `opencodego.commitAttachContextFiles` 等会把工作区文件内容发送到远端 API 的设置。
+> `capabilities.untrustedWorkspaces` 有意保持未声明：VS Code 对声明了 `main` 却未声明该字段的扩展默认按「受限模式不支持」处理，因此受限模式下的现有行为不变；若要放开，需同时用 `restrictedConfigurations` 限制 `piiaiproxy.commitAttachContextFiles` 等会把工作区文件内容发送到远端 API 的设置。
 
 ### 2.3 聊天请求处理流程
 
@@ -176,7 +176,7 @@ provideLanguageModelChatResponse(model, messages, options, progress, token)
   ├── 3. 确定 API 模式 (apiMode: "openai" | "openai-responses" | "anthropic" | "google")
   │       模型 provider.npm > 服务商 npm > 旧目录 family 兜底
   │
-  ├── 3b. 解析推理 Base URL: opencodego.inferenceBaseUrl 用户覆盖（代理）> 模型级 provider.api > 服务商 api > 官方默认
+  ├── 3b. 解析推理 Base URL: piiaiproxy.inferenceBaseUrl 用户覆盖（代理）> 模型级 provider.api > 服务商 api > 官方默认
   │       └── Google 模型因此使用 /inference/go/google/v1beta（#143）
   │        └── 发送前经 validateBaseUrl() 校验（HTTP 仅限本地/私网，远程强制 HTTPS）
   │
@@ -207,7 +207,7 @@ provideLanguageModelChatResponse(model, messages, options, progress, token)
   │      └── _sendWithSessionFallback() 包装全部请求派发（主请求三种 apiMode +
   │          视觉代理各轮）：失败为上游错误（5xx 或 400+api_error+upstream 签名）时
   │          rotateSessionId() 换新会话 ID 重试一次（亲和路由可能把会话钉死在故障
-  │          后端），轮换结果持久化进登记表；用户可用 opencodego.resetSessionRouting
+  │          后端），轮换结果持久化进登记表；用户可用 piiaiproxy.resetSessionRouting
   │          命令手动清空全部登记逃生
   │
   ├── 9b. 获取 Response body reader 后，注册取消回调
@@ -281,9 +281,11 @@ provideLanguageModelChatResponse(model, messages, options, progress, token)
   │        └── 其他错误 → 原样抛出
   │
   └── 12. finally: 清理定时器, 记录请求结束日志
-           └── request.end: modelId / durationMs / inputTokens / cachedTokens
-               / cacheMissTokens / outputTokens / cacheHitRate / cacheHitRateText
-               / usageSource（三个 apiMode 与估算回退均覆盖）
+           └── request.end: modelId / durationMs / timeToFirstTokenMs
+               / generationDurationMs / inputTokens / cachedTokens
+               / cacheMissTokens / outputTokens / outputTokensPerSecond
+               / generationTokensPerSecond / cacheHitRate / cacheHitRateText
+               / usageSource（四个 apiMode 与估算回退均覆盖）
 ```
 
 ### 2.4 Thinking/推理内容处理
@@ -361,7 +363,7 @@ provideLanguageModelChatResponse(model, messages, options, progress, token)
            ├── 使用模型的具体 query 调用 callVisionModel()，并将视觉模型文本流实时追加到同一 thinking 块
            │   └── 发送图片 + 查询到视觉模型，收集流式回答
            ├── 关闭 thinking
-           ├── 通过 `application/vnd.opencodego.vision-tool-history+json` DataPart 持久化本轮 tool call + result
+           ├── 通过 `application/vnd.piiaiproxy.vision-tool-history+json` DataPart 持久化本轮 tool call + result
            ├── 构建本轮消息: 追加 assistant(tool_call) + tool(result)
            ├── 注入工具: VS Code 原生工具 + ask_image（两者共存）
            ├── 发送 API 请求并流式处理
@@ -379,7 +381,7 @@ provideLanguageModelChatResponse(model, messages, options, progress, token)
 - **OpenAI Responses 模式**: 使用 `function_call` + `function_call_output` input items 构建每轮，并以私有 DataPart 保存 `reasoning.encrypted_content`，支持 `store:false` 的无状态多轮请求
 - **Anthropic 模式**: 使用 `tool_use` + `tool_result` content block 格式构建每轮
 - **Google 模式**: 使用 `functionCall` + `functionResponse` content part 格式构建每轮；回放的 `functionCall` 带 `thoughtSignature: skip_thought_signature_validator`，满足 Gemini 3+ 的签名校验（真实接口已验证多轮工具回放）
-- **Anthropic 签名 thinking 块**: Claude 5.x 要求回放的 `thinking` 块带有效 `signature`，而 VS Code 的 `LanguageModelThinkingPart` 只携带文本；扩展在流式 `signature_delta` 到达时把 `{thinking, signature}` 写入 `application/vnd.opencodego.anthropic-thinking+json` DataPart，下一轮由 `convertMessages()` 重建带签名的 thinking 块置于内容最前。无签名的普通 thinking 文本一律丢弃（不再伪造 `"Next step."`），避免 400 `messages.N.content.M.thinking.signature: Field required`（issue #137）
+- **Anthropic 签名 thinking 块**: Claude 5.x 要求回放的 `thinking` 块带有效 `signature`，而 VS Code 的 `LanguageModelThinkingPart` 只携带文本；扩展在流式 `signature_delta` 到达时把 `{thinking, signature}` 写入 `application/vnd.piiaiproxy.anthropic-thinking+json` DataPart，下一轮由 `convertMessages()` 重建带签名的 thinking 块置于内容最前。无签名的普通 thinking 文本一律丢弃（不再伪造 `"Next step."`），避免 400 `messages.N.content.M.thinking.signature: Field required`（issue #137）
 - **参数保留**: 每轮保留 temperature、top_p、thinking 模式等原始参数
 - **DeepSeek 兼容**: 对 DeepSeek 模型的 assistant tool_call 消息注入 reasoning_content 字段
 
@@ -399,12 +401,12 @@ generateCommitMsg(secrets, scm?)
   │   ├── 系统提示词 (可自定义，强调直接输出不包含解释)
   │   ├── 最近提交风格参考
   │   │   ├── 默认: 仅提交标题 (git log --format=%s)
-  │   │   └── 可选: 同时包含每次提交的 diff (opencodego.commitIncludeCommitDiff)
+  │   │   └── 可选: 同时包含每次提交的 diff (piiaiproxy.commitIncludeCommitDiff)
   │   ├── 语言检测: auto 模式时告知模型匹配历史 commit 语言风格
   │   ├── 用户当前输入 (SCM InputBox)
   │   └── Git Diff 内容
   ├── 调用 API:
-  │   ├── 解析 Base URL: opencodego.inferenceBaseUrl 用户覆盖（代理）> 模型级 provider.api > 服务商 api > 官方默认
+  │   ├── 解析 Base URL: piiaiproxy.inferenceBaseUrl 用户覆盖（代理）> 模型级 provider.api > 服务商 api > 官方默认
   │   ├── 按 models.dev 的 apiMode 选择 OpenaiApi / ResponsesApi / AnthropicApi / GoogleApi.createMessage()
   │   └── 流式输出到 SCM InputBox
   └── 清理: 移除 ``` 标记和 <think> 标签

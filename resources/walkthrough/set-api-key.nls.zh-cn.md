@@ -7,4 +7,4 @@ OpenCode Go for Copilot Chat 使用你自己的 OpenCode Go API 密钥，让丰�
 - `OpenCodeGo: 使用 OpenCodeGo 生成提交消息`：生成 Git 提交消息
 
 [获取 API 密钥](https://opencode.ai)
-[设置 API 密钥](command:opencodego.setApiKey)
+[设置 API 密钥](command:piiaiproxy.setApiKey)
