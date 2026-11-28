@@ -11,6 +11,7 @@ import { getCatalogProviderBaseUrl } from "../modelsDev";
 import { getInferenceBaseUrlOverride, validateBaseUrl } from "../utils";
 import { logger } from "../logger";
 import { l10n } from "../localize";
+import { piiTokenVault } from "../piiTokens";
 import type { OpenCodeGoModelItem } from "../types";
 
 /**
@@ -279,12 +280,21 @@ async function performCommitMsgGeneration(secrets: vscode.SecretStorage, gitDiff
         const stream = apiInstance.createMessage(selectedModel, systemPrompt, messages, baseUrl, apiKey, commitGenerationAbortController.signal);
 
         let response = "";
+        const restorer = piiTokenVault.createStreamRestorer();
         for await (const chunk of stream) {
             commitGenerationAbortController.signal.throwIfAborted();
             if (chunk.type === "text") {
-                response += chunk.text;
-                inputBox.value = extractCommitMessage(response);
+                const restored = restorer.push(chunk.text);
+                if (restored) {
+                    response += restored;
+                    inputBox.value = extractCommitMessage(response);
+                }
             }
+        }
+        const tail = restorer.flush();
+        if (tail) {
+            response += tail;
+            inputBox.value = extractCommitMessage(response);
         }
 
         inputBox.value = removeThinkTags(inputBox.value);

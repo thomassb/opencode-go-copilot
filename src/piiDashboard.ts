@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { PiiFinding } from "./piiSanitizer";
+import { PII_TOKEN_PATTERN_SOURCE } from "./piiTokens";
 import { getKnownSecretValues, getSecretFileStatuses, onSecretFilesChanged } from "./secretFiles";
 import { openSecretFilesMonitor } from "./secretFilesView";
 
@@ -235,7 +236,13 @@ function requestKey(event) {
 function highlight(value, replacement) {
   const text = String(value);
   const placeholder = replacement || "<REDACTED>";
-  return escapeHtml(text).split(escapeHtml(placeholder)).join('<mark>' + escapeHtml(placeholder) + '</mark>');
+  let html = escapeHtml(text);
+  if (placeholder) {
+    html = html.split(escapeHtml(placeholder)).join('<mark>' + escapeHtml(placeholder) + '</mark>');
+  }
+  // Tokenized redactions carry one synthetic token per value instead of the
+  // fixed placeholder; highlight them too so the dashboard stays readable.
+  return html.replace(new RegExp("${PII_TOKEN_PATTERN_SOURCE}", "gi"), match => '<mark>' + match + '</mark>');
 }
 function renderMessage(finding, replacement) {
   if (finding.messageExcerpt) {

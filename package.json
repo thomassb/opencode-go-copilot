@@ -438,10 +438,30 @@
 					"default": true,
 					"description": "Remove PII and secret-like values from outbound AI requests."
 				},
+				"piiaiproxy.enablePiiTokenization": {
+					"type": "boolean",
+					"default": true,
+					"description": "Replace each redacted value with a unique token such as PII_EMAIL_7f3a91c2 so the model sees the token and the original value can be restored in its response. Disable to keep the fixed replacement text."
+				},
+				"piiaiproxy.piiTokenRestoreScope": {
+					"type": "string",
+					"enum": [
+						"text",
+						"textAndEditTools",
+						"textAndTools"
+					],
+					"enumDescriptions": [
+						"Restore values in chat text only. Tool calls see raw tokens.",
+						"Restore values in chat text and in file-edit tool arguments.",
+						"Restore values in chat text and in every tool-call argument. Maximum utility, but a prompt-injected model chooses where the real value goes."
+					],
+					"default": "textAndTools",
+					"description": "Where tokens in model output are replaced with their original values. Thinking parts are never restored."
+				},
 				"piiaiproxy.piiRedactionReplacement": {
 					"type": "string",
 					"default": "<REDACTED>",
-					"description": "Replacement text used for redacted request values."
+					"description": "Replacement text used for redacted request values when tokenization is disabled."
 				},
 				"piiaiproxy.piiRedactionCustomPatterns": {
 					"type": "array",
@@ -474,7 +494,7 @@
 	"scripts": {
 		"vscode:prepublish": "npm run compile",
 		"compile": "tsc -p ./",
-		"test": "npm run compile && node scripts/test-api-mode.mjs && node scripts/test-thinking-param.mjs && node scripts/test-anthropic-thinking-signature.mjs && node scripts/test-responses-api.mjs && node scripts/test-google-api.mjs && node scripts/test-vision-history.mjs && node scripts/test-anthropic-tool-result-merge.mjs && node scripts/test-base-url.mjs && node scripts/test-control-plane-base.mjs && node scripts/test-store-data-uri.mjs && node scripts/test-request-usage-log.mjs && node scripts/test-model-context-window.mjs && node scripts/test-provider-model-contract.mjs && node scripts/test-temperature-preset.mjs && node scripts/test-pii-redaction.mjs",
+		"test": "npm run compile && node scripts/test-api-mode.mjs && node scripts/test-thinking-param.mjs && node scripts/test-anthropic-thinking-signature.mjs && node scripts/test-responses-api.mjs && node scripts/test-google-api.mjs && node scripts/test-vision-history.mjs && node scripts/test-anthropic-tool-result-merge.mjs && node scripts/test-base-url.mjs && node scripts/test-control-plane-base.mjs && node scripts/test-store-data-uri.mjs && node scripts/test-request-usage-log.mjs && node scripts/test-model-context-window.mjs && node scripts/test-provider-model-contract.mjs && node scripts/test-temperature-preset.mjs && node scripts/test-pii-redaction.mjs && node scripts/test-pii-tokenization.mjs",
 		"test:api-mode": "npm run compile && node scripts/test-api-mode.mjs",
 		"test:thinking-param": "npm run compile && node scripts/test-thinking-param.mjs",
 		"test:anthropic-thinking-signature": "npm run compile && node scripts/test-anthropic-thinking-signature.mjs",
@@ -488,6 +508,7 @@
 		"test:model-context-window": "npm run compile && node scripts/test-model-context-window.mjs",
 		"test:temperature-preset": "npm run compile && node scripts/test-temperature-preset.mjs",
 		"test:pii-redaction": "npm run compile && node scripts/test-pii-redaction.mjs",
+		"test:pii-tokenization": "npm run compile && node scripts/test-pii-tokenization.mjs",
 		"lint": "eslint",
 		"watch": "tsc -watch -p ./",
 		"build": "npx @vscode/vsce package -o extension.vsix",

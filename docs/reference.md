@@ -24,6 +24,8 @@ src/
 ├── piiSanitizer.ts                       # 出站请求 PII 与密钥脱敏
 ├── piiDashboard.ts                       # PII 脱敏事件存储、状态栏与仪表板 Webview
 ├── piiRedaction.ts                       # 出站请求脱敏入口（配置读取、日志与仪表板记录）
+├── piiTokens.ts                          # 每值唯一脱敏 token 的会话仓库、文本/参数还原与流式还原缓冲
+├── piiRestore.ts                         # 响应进度边界上的 token→原值还原（文本 / 工具参数范围）
 ├── secretFiles.ts                        # 密钥文件（.env/JSON/PHP 等）取值与已知值匹配
 ├── secretFilesView.ts                    # 密钥文件监控状态栏与 Webview（添加文件/刷新）
 ├── requestOrigin.ts                      # 请求来源（工作区项目、路径与开场消息）提取
@@ -87,7 +89,9 @@ src/
 | `logger.ts` | ~55 | 日志输出 (LogOutputChannel) |
 | `piiSanitizer.ts` | ~240 | 出站请求脱敏纯函数：递归遍历载荷，替换私钥/JWT/Bearer/API Key/认证字段/邮箱/电话/SSN/信用卡/私网 IP 与自定义正则；返回脱敏结果、次数与发现明细（含掩码样例 `sample` 与上下文片段 `contexts`） |
 | `piiDashboard.ts` | ~280 | PII 脱敏事件存储（`workspaceState`，按工作区隔离，上限 100 条 / 1 MB，含脱敏后请求体快照与占位符）、状态栏计数与 `piiaiproxy.openPiiDashboard` Webview；按请求分组、可展开查看每处脱敏与高亮的完整脱敏消息，展开状态在新事件到达后保持，不保存原始值 |
-| `piiRedaction.ts` | ~90 | 出站请求脱敏唯一入口：读取配置、调用 `piiSanitizer`、记录 `request.piiScan`（debug）与 `request.piiRedacted`（info）日志，并把发现、占位符、开场消息与脱敏后请求体快照写入仪表板 |
+| `piiRedaction.ts` | ~100 | 出站请求脱敏唯一入口：读取配置、调用 `piiSanitizer`（默认启用 token 化）、记录 `request.piiScan`（debug）、`request.piiTokenized`（debug）与 `request.piiRedacted`（info）日志，并把发现、占位符、开场消息与脱敏后请求体快照写入仪表板 |
+| `piiTokens.ts` | ~200 | 纯 Node 模块（不依赖 VS Code）：`PiiTokenVault` 维护 token↔原值的会话内内存映射（同值稳定复用、最多 10000 条、FIFO 淘汰），`PiiStreamRestorer` 在流式文本中按 `PII_<类别>_<8位hex>` 形状回退保留可能未完成的 token 后再还原 |
+| `piiRestore.ts` | ~110 | 响应进度包装器：在 provider 输出边界把文本 part 与（按配置）工具调用参数中的 token 还原为原值；思考 part 永不还原，请求载荷永不还原 |
 | `requestOrigin.ts` | ~90 | 请求来源提取：`getRequestOrigin()` 读取工作区名/路径/多根目录，`deriveOpeningMessage()` 以首条 user 消息作为开场消息并先经 PII 脱敏、折叠空白、截断 80 字符 |
 | `secretFiles.ts` | ~290 | 密钥文件支持：按 `piiaiproxy.piiRedactionSecretFiles`（默认 `.env`、`.env.*`）读取工作区文件，解析 env 风格行、PHP 赋值与 JSON 叶子值，过滤短值与常见非密钥值，维护已知密钥值快照供出站脱敏使用；激活/保存/配置变更时刷新，60 秒 TTL 兜底 |
 | `secretFilesView.ts` | ~170 | 密钥文件监控：`piiaiproxy.openSecretFiles` 命令与 PII 仪表板 **Secret files…** 按钮打开的 Webview，列出已加载文件、值数量与刷新时间，支持“Add files…”“Refresh now”“Open settings” |
@@ -175,6 +179,8 @@ src/
 核心方法：处理聊天请求，流式返回响应。包括模型配置获取（统一 `getCatalogModelConfig`）、API Key 验证、推理力度应用、temperature/top_p 注入（委托 `applyTemperaturePreset()`：默认 `default` 预设不发送任何温度参数，各模型沿用上游默认值；`supportsTemperature=false` 的模型如 gpt-6-luna 也一律不发送）、延迟控制、超时管理，以及按 `apiMode` 精确路由到 `/chat/completions`、`/responses`、`/v1/messages` 或 Gemini 的 `/models/{model}:streamGenerateContent?alt=sse`。
 
 请求结束时会记录一条 `request.end` 日志，字段为本次请求的 token 用量与吞吐：`inputTokens`（prompt/input token）、`cachedTokens`（缓存命中 token）、`cacheMissTokens`（缓存未命中 token，provider 未提供时为 `null`）、`outputTokens`、`cacheHitRate`（`cachedTokens / inputTokens` 的百分比数值，保留一位小数，无法计算时为 `null`）、`cacheHitRateText`（同值的可读文本，如 `"83.4%"`，无法计算时为 `"n/a"`）、`timeToFirstTokenMs`（请求开始到首个输出 part 的毫秒数，无输出时为 `null`）、`generationDurationMs`（首个输出 part 到请求结束的毫秒数，无输出时为 `null`）、`outputTokensPerSecond`（`outputTokens / durationMs`，端到端吞吐，保留一位小数）、`generationTokensPerSecond`（`outputTokens / generationDurationMs`，纯生成吞吐，无首 token 时间时为 `null`）、`usageSource`（`stream` = 上游流式 usage、`estimated` = 客户端估算回退、`none` = 无数据）。四种 apiMode 的 `onUsage` 回调与回退分支都会写入本次请求的最终 usage，日志中不会出现 `NaN`/`Infinity`。Base URL 解析优先级为 `piiaiproxy.inferenceBaseUrl` 用户覆盖（代理）> 模型级 `provider.api` > 服务商级 `api` > 官方默认。四种协议分别由 `OpenaiApi`、`ResponsesApi`、`AnthropicApi`、`GoogleApi` 转换请求和解析流，之后统一处理图片代理拦截与错误。错误处理区分三种情况：用户取消（直接重新抛出原始错误）、超时（友好超时提示）、连接被终止（友好终止提示）。模型配置通过 `{ ...um }` 浅拷贝后再修改 thinking/temperature，防止并发会话间互相泄漏设置。
+
+输出进度统一经过 `createPiiRestoreProgress()` 包装：文本 part 先经流式还原器处理，工具调用参数按 `piiaiproxy.piiTokenRestoreScope` 决定是否还原，`finally` 中 `flush()` 释放缓冲；`reportNativeUsage()` 仍使用原始 `progress` 报告 usage DataPart，不经过还原。
 
 #### `private async _handleInterceptedToolCall(params): Promise<void>`
 
@@ -1132,7 +1138,7 @@ Anthropic 请求体。包含 `model`, `messages`, `max_tokens`, `system`, `strea
 
 #### `performCommitMsgGeneration(secrets, gitDiff, inputBox, repoPath?): Promise<void>`
 
-核心生成逻辑。构建 prompt（含自定义提示词、最近提交风格、用户输入、diff 内容），支持 `auto` 语言模式（由模型根据历史 commit 风格自动推断），根据 catalog 的 `apiMode` 创建 OpenAI Chat、OpenAI Responses、Anthropic 或 Google Gemini API 实例，流式输出提交消息到 InputBox。Base URL 与聊天请求共用解析逻辑：`piiaiproxy.inferenceBaseUrl` 用户覆盖（代理）> 模型级 `provider.api` > 服务商 `api` > 官方默认，发送前经 `validateBaseUrl()` 校验。支持通过配置 `piiaiproxy.commitIncludeCommitDiff` 控制风格参考中是否包含历史提交的实际代码变更（默认关闭）。支持通过配置 `piiaiproxy.commitAttachContextFiles`（默认开启）控制是否将仓库根目录的 `AGENTS.md` 和 `README.md` 内容附加到 prompt 中作为额外上下文。在选择模型配置后浅拷贝（`{ ...config }`）再修改 `enable_thinking` 和 `max_completion_tokens`，防止对共享的自动发现配置缓存的突变；只有 catalog 声明 `none`/`disabled` 档位时才为提交生成关闭 reasoning。
+核心生成逻辑。构建 prompt（含自定义提示词、最近提交风格、用户输入、diff 内容），支持 `auto` 语言模式（由模型根据历史 commit 风格自动推断），根据 catalog 的 `apiMode` 创建 OpenAI Chat、OpenAI Responses、Anthropic 或 Google Gemini API 实例，流式输出提交消息到 InputBox（文本经 `PiiStreamRestorer` 还原 token，结束时 `flush()`），Base URL 与聊天请求共用解析逻辑：`piiaiproxy.inferenceBaseUrl` 用户覆盖（代理）> 模型级 `provider.api` > 服务商 `api` > 官方默认，发送前经 `validateBaseUrl()` 校验。支持通过配置 `piiaiproxy.commitIncludeCommitDiff` 控制风格参考中是否包含历史提交的实际代码变更（默认关闭）。支持通过配置 `piiaiproxy.commitAttachContextFiles`（默认开启）控制是否将仓库根目录的 `AGENTS.md` 和 `README.md` 内容附加到 prompt 中作为额外上下文。在选择模型配置后浅拷贝（`{ ...config }`）再修改 `enable_thinking` 和 `max_completion_tokens`，防止对共享的自动发现配置缓存的突变；只有 catalog 声明 `none`/`disabled` 档位时才为提交生成关闭 reasoning。
 
 #### `abortCommitGeneration(): void`
 
@@ -1320,7 +1326,7 @@ Git 提交消息生成用的文本流：构造 contents + systemInstruction，PO
 
 #### `interface PiiRedactionOptions`
 
-脱敏选项：`enabled`（总开关）、`replacement`（占位符，默认 `<REDACTED>`）、`customPatterns`（用户自定义正则数组）、`knownSecrets`（可选，来自密钥文件的字面值数组；出现即整体替换）。
+脱敏选项：`enabled`（总开关）、`replacement`（占位符，默认 `<REDACTED>`）、`customPatterns`（用户自定义正则数组）、`knownSecrets`（可选，来自密钥文件的字面值数组；出现即整体替换）、`tokenize`（可选，启用后每个不同原值分配唯一 token 而非固定占位符）、`vault`（`tokenize` 为 true 时使用的 `PiiTokenVault`；缺省则退回固定占位符）。
 
 #### `type PiiCategory`
 
@@ -1332,7 +1338,7 @@ Git 提交消息生成用的文本流：构造 contents + systemInstruction，PO
 
 #### `interface PiiSanitizationResult<T>`
 
-脱敏结果：`value`（脱敏后的载荷）、`redactionCount`（总脱敏次数）、`findings`（发现明细）、`privateKeyDetected`（是否在载荷中出现过 PEM 私钥头，即使该值先被密钥文件规则替换、私钥块缺少结尾或脱敏总开关关闭，也会置为 `true`，供上层触发私钥告警）。
+脱敏结果：`value`（脱敏后的载荷）、`redactionCount`（总脱敏次数）、`tokenizedCount`（其中使用还原 token 的次数；token 化关闭时为 0）、`findings`（发现明细）、`privateKeyDetected`（是否在载荷中出现过 PEM 私钥头，即使该值先被密钥文件规则替换、私钥块缺少结尾或脱敏总开关关闭，也会置为 `true`，供上层触发私钥告警）。
 
 #### `containsPrivateKeyHeader(text): boolean`
 
@@ -1340,7 +1346,7 @@ Git 提交消息生成用的文本流：构造 contents + systemInstruction，PO
 
 #### `sanitizePiiPayload<T>(input, options): PiiSanitizationResult<T>`
 
-递归遍历字符串、数组与对象：字符串先替换密钥文件中的已知值（`file_secret`，任意位置整体替换，样例仅显示掩码与长度），再经内部 `redactString()` 依次替换私钥块、JWT、Bearer 令牌、常见 API Key、`key: value` 形式的认证字段、邮箱、电话、SSN、信用卡与私网 IPv4，最后应用 `options.customPatterns`；认证字段规则只替换“像凭据”的值（`isCredentialAssignment()`/`isCredentialValue()`）：裸关键字（`apiKey`、`password`）跳过类型标注（`string`、`string | undefined`、`string[]`、`Record<…>`）与引用（`process.env.OPENAI_API_KEY`、`this.config.token`），避免把 `apiKey: string` 这类源码改成 `apiKey: <REDACTED>`；带前缀的限定名（`DB_PASSWORD`、`OPENAI_API_KEY`、`AWS_SECRET_ACCESS_KEY`，即环境变量/配置文件写法）被视为真实配置值，任何非空值都会被脱敏（包括 `letmein` 这类无数字的单词），而 `MAX_RETRIES`/`TOKEN_COUNT`/`password_hash` 等非凭据名不受影响；；Bearer 规则要求方案后为 ≥16 字符且含数字/符号（或 ≥32 字符）的值，避免把 “JWT Flow” 这类描述误判，`Authorization: Bearer` 等方案词本身不脱敏；邮箱规则跳过 RFC 2606/6761 保留域名（`example.com/org/net`、`.test`、`.invalid`、`.localhost`）；信用卡规则先用 `\b(?:\d[- ]*?){13,19}\b` 定位 13-19 位数字串，再由 `isPaymentCard()` 校验：剥离分隔符后必须为 13-19 位、不以 `0` 开头、非全同数字，且通过 Luhn 校验（`passesLuhn()`），因此哈希、ID、时间戳、占位符与文件名中的数字串不会被误报。敏感键名（`apiKey`/`authorization`/`password`/`token` 等，见 `isSensitiveKey()`）的非空字符串值整体替换为占位符。每条发现附带 `sample` 掩码样例（由 `maskMatch()` 生成）、最多 2 条 `contexts` 上下文片段（由 `buildContexts()` 从脱敏后的字符串截取）以及 `messageExcerpt` 全文摘录（由 `buildExcerpt()` 生成：不超过 600 字符时保留完整消息，超长时以首个命中为中心截取并加省略号），便于在仪表板中定位命中位置。私钥规则覆盖全部 PEM 私钥标签（`PRIVATE KEY`、`RSA`/`EC`/`OPENSSH`/`DSA`/`ENCRYPTED PRIVATE KEY`、`PGP PRIVATE KEY BLOCK`），完整块整体替换；只有头部没有 `-----END` 时从头部替换到文本末尾，宁可多删也不放行；同时 `containsPrivateKeyHeader()` 在替换前检查原文本，命中即把 `privateKeyDetected` 置为 `true`（敏感键名分支也会检查其值）。`options.enabled` 为 `false` 时原样返回且不产生发现，但仍会通过 `JSON.stringify` 做一次私钥头检测，保证告警不被开关静默。由 `scripts/test-pii-redaction.mjs` 覆盖内置类别、敏感键、自定义正则、掩码样例、上下文片段、摘录窗口、Luhn 门控与私钥告警。
+递归遍历字符串、数组与对象：字符串先替换密钥文件中的已知值（`file_secret`，任意位置整体替换，样例仅显示掩码与长度），再经内部 `redactString()` 依次替换私钥块、JWT、Bearer 令牌、常见 API Key、`key: value` 形式的认证字段、邮箱、电话、SSN、信用卡与私网 IPv4，最后应用 `options.customPatterns`；认证字段规则只替换“像凭据”的值（`isCredentialAssignment()`/`isCredentialValue()`）：裸关键字（`apiKey`、`password`）跳过类型标注（`string`、`string | undefined`、`string[]`、`Record<…>`）与引用（`process.env.OPENAI_API_KEY`、`this.config.token`），避免把 `apiKey: string` 这类源码改成 `apiKey: <REDACTED>`；带前缀的限定名（`DB_PASSWORD`、`OPENAI_API_KEY`、`AWS_SECRET_ACCESS_KEY`，即环境变量/配置文件写法）被视为真实配置值，任何非空值都会被脱敏（包括 `letmein` 这类无数字的单词），而 `MAX_RETRIES`/`TOKEN_COUNT`/`password_hash` 等非凭据名不受影响；；Bearer 规则要求方案后为 ≥16 字符且含数字/符号（或 ≥32 字符）的值，避免把 “JWT Flow” 这类描述误判，`Authorization: Bearer` 等方案词本身不脱敏；邮箱规则跳过 RFC 2606/6761 保留域名（`example.com/org/net`、`.test`、`.invalid`、`.localhost`）；信用卡规则先用 `\b(?:\d[- ]*?){13,19}\b` 定位 13-19 位数字串，再由 `isPaymentCard()` 校验：剥离分隔符后必须为 13-19 位、不以 `0` 开头、非全同数字，且通过 Luhn 校验（`passesLuhn()`），因此哈希、ID、时间戳、占位符与文件名中的数字串不会被误报。敏感键名（`apiKey`/`authorization`/`password`/`token` 等，见 `isSensitiveKey()`）的非空字符串值整体替换为占位符。token 化开启（`options.tokenize` 且提供 `vault`）时，每次替换改用 `PII_<类别>_<8位hex>` 形式的唯一 token：同一原值复用同一 token，不同原值使用不同 token，敏感键分支使用 `PII_SECRET_*`；`contexts` 与 `messageExcerpt` 也按 token 截取并以 token 作为高亮锚点。每条发现附带 `sample` 掩码样例（由 `maskMatch()` 生成）、最多 2 条 `contexts` 上下文片段（由 `buildContexts()` 从脱敏后的字符串截取）以及 `messageExcerpt` 全文摘录（由 `buildExcerpt()` 生成：不超过 600 字符时保留完整消息，超长时以首个命中为中心截取并加省略号），便于在仪表板中定位命中位置。私钥规则覆盖全部 PEM 私钥标签（`PRIVATE KEY`、`RSA`/`EC`/`OPENSSH`/`DSA`/`ENCRYPTED PRIVATE KEY`、`PGP PRIVATE KEY BLOCK`），完整块整体替换；只有头部没有 `-----END` 时从头部替换到文本末尾，宁可多删也不放行；同时 `containsPrivateKeyHeader()` 在替换前检查原文本，命中即把 `privateKeyDetected` 置为 `true`（敏感键名分支也会检查其值）。`options.enabled` 为 `false` 时原样返回且不产生发现，但仍会通过 `JSON.stringify` 做一次私钥头检测，保证告警不被开关静默。由 `scripts/test-pii-redaction.mjs` 覆盖内置类别、敏感键、自定义正则、掩码样例、上下文片段、摘录窗口、Luhn 门控与私钥告警；`scripts/test-pii-tokenization.mjs` 覆盖 token 分配、同值复用、大小写还原、流式逐字符切分、未知 token 保留与已知密钥/私钥 token 化。
 
 ### 2.33 `src/piiDashboard.ts`
 
@@ -1358,7 +1364,7 @@ Git 提交消息生成用的文本流：构造 contents + systemInstruction，PO
 
 #### `openPiiDashboard(context): Promise<void>`
 
-创建（或聚焦）PII 脱敏仪表板 Webview：汇总受影响请求数、脱敏次数与类别数，并按请求分组列出可展开的行。历史含私钥事件时顶部显示红色告警横幅（时间 + 已脱敏说明），对应请求行的脱敏次数旁显示 `PRIVATE KEY` 标记。摘要行显示时间、API 模式、模型、脱敏次数与开场消息（悬停显示类别；旧事件回退读取 `sessionTitle`）；展开后显示该请求的每处脱敏（类别、请求路径、掩码样例、次数）以及该处的完整脱敏消息（`messageExcerpt`，命中用 `<mark>` 高亮）和已脱敏的请求体快照。展开状态按 `timestamp|apiMode|modelId` 记录在 `openRequests` 中，新请求到达重新渲染后仍保持展开；滚动位置同时保留，事件列表未变化时跳过重绘。支持清空历史（`clear` 消息），清空后状态栏告警态一并解除。
+创建（或聚焦）PII 脱敏仪表板 Webview：汇总受影响请求数、脱敏次数与类别数，并按请求分组列出可展开的行。历史含私钥事件时顶部显示红色告警横幅（时间 + 已脱敏说明），对应请求行的脱敏次数旁显示 `PRIVATE KEY` 标记。摘要行显示时间、API 模式、模型、脱敏次数与开场消息（悬停显示类别；旧事件回退读取 `sessionTitle`）；展开后显示该请求的每处脱敏（类别、请求路径、掩码样例、次数）以及该处的完整脱敏消息（`messageExcerpt`，固定占位符与 `PII_<类别>_<hex>` token 均用 `<mark>` 高亮）和已脱敏的请求体快照。展开状态按 `timestamp|apiMode|modelId` 记录在 `openRequests` 中，新请求到达重新渲染后仍保持展开；滚动位置同时保留，事件列表未变化时跳过重绘。支持清空历史（`clear` 消息），清空后状态栏告警态一并解除。
 
 ### 2.34 `src/piiRedaction.ts`
 
@@ -1368,9 +1374,43 @@ Git 提交消息生成用的文本流：构造 contents + systemInstruction，PO
 
 #### `redactOutboundRequestPayload<T>(payload, context): T`
 
-出站请求脱敏唯一入口：聊天主请求、视觉代理轮次与四种 API 的 Git 提交消息生成均复用。读取 `piiaiproxy.enablePiiRedaction` / `piiaiproxy.piiRedactionReplacement` / `piiaiproxy.piiRedactionCustomPatterns` 与 `getKnownSecretValues()` 后调用 `sanitizePiiPayload()`；每次尝试记录 `request.piiScan`（debug，含 `project`/`openingMessage`/`modelId`/`apiMode`/`enabled`/`redactionCount`/`findings`，`findings[].sample` 为掩码样例、`findings[].contexts` 为上下文片段、`findings[].messageExcerpt` 为脱敏后的全文摘录），命中时记录 `request.piiRedacted`（info，同字段）并调用 `recordPiiRedactions()`，把发现、占位符、开场消息与 `buildPiiBodyPreview()` 生成的脱敏后请求体快照写入仪表板与状态栏；未命中时不写仪表板事件。
+出站请求脱敏唯一入口：聊天主请求、视觉代理轮次与四种 API 的 Git 提交消息生成均复用。读取 `piiaiproxy.enablePiiRedaction` / `piiaiproxy.enablePiiTokenization`（默认开启）/ `piiaiproxy.piiRedactionReplacement` / `piiaiproxy.piiRedactionCustomPatterns` 与 `getKnownSecretValues()` 后调用 `sanitizePiiPayload()`，并把会话级 `piiTokenVault` 传入以便为每个不同原值分配稳定 token；每次尝试记录 `request.piiScan`（debug，含 `project`/`openingMessage`/`modelId`/`apiMode`/`enabled`/`tokenize`/`redactionCount`/`tokenizedCount`/`tokenVaultSize`/`findings`，`findings[].sample` 为掩码样例、`findings[].contexts` 为上下文片段、`findings[].messageExcerpt` 为脱敏后的全文摘录），有 token 化替换时另记 `request.piiTokenized`（debug，含 `tokenizedCount`/`tokenVaultSize`），命中时记录 `request.piiRedacted`（info，同字段）并调用 `recordPiiRedactions()`，把发现、占位符、开场消息与 `buildPiiBodyPreview()` 生成的脱敏后请求体快照写入仪表板与状态栏；未命中时不写仪表板事件。响应侧的还原只发生在 `provider.ts` 的输出进度边界（`piiRestore.ts`），请求载荷永不还原。
 
 `sanitizePiiPayload()` 返回 `privateKeyDetected` 时触发**私钥告警**：每次都记录 `request.piiPrivateKey`（error，只含 modelId/apiMode/project/openingMessage，绝不含密钥内容），并弹出带 **Open PII Dashboard** 按钮的错误通知（最多每分钟一次，避免刷屏）；`privateKeyDetected` 同时写入仪表板事件，使状态栏与仪表板转为告警态。
+
+### 2.34b `src/piiTokens.ts`
+
+纯 Node 模块，不导入 `vscode`，因此可被 `scripts/test-pii-tokenization.mjs` 直接加载。
+
+#### `PII_TOKEN_MAX_LENGTH` / `PII_TOKEN_PATTERN_SOURCE` / `createPiiTokenPattern(): RegExp`
+
+token 形状常量：`PII_` + 类别标签（最长 `PRIVATE_KEY`）+ `_` + 8 位十六进制，最大 24 字符；`PII_TOKEN_PATTERN_SOURCE` 为 `PII_[A-Z0-9_]+_[0-9a-f]{8}`，供还原与仪表板高亮共用；`createPiiTokenPattern()` 返回新的全局、大小写不敏感正则，避免共享 `lastIndex` 状态。
+
+#### `class PiiTokenVault`
+
+会话级内存映射（不持久化、不离开扩展宿主）。`createToken(categoryLabel, original)` 对已见原值复用 token（`reused` 递增），否则用 `crypto.randomBytes(4)` 生成 8 位十六进制后缀并做冲突检查；条目超过 10000 时按插入顺序淘汰最旧映射（`_evictOverflow()`）。`restoreText(text)` 用 `createPiiTokenPattern()` 单次替换，命中 `_valueByToken` 才还原，未知 token 原样保留，大小写不敏感。`restoreValue(value)` 递归还原字符串、数组与对象值（不还原键），返回 `{ value, count }`，`count` 为发生变化的字符串数量。`createStreamRestorer()` 返回 `PiiStreamRestorer`；`clear()` 清空映射与统计。只读属性 `size`/`created`/`reused` 供日志与仪表板使用。
+
+#### `class PiiStreamRestorer`
+
+流式还原器：`push(delta)` 把增量追加到内部缓冲，`_holdStart()` 找到“最后一个尚未成形的 `PII_` token 起点”（或结尾处 `P`/`PI`/`PII` 前缀片段），只返回起点之前的文本并对其调用 `restoreText()`；完整 token 或普通文本立即放行；`flush()` 在流结束时还原并清空缓冲；`hasPending` 表示仍有保留文本。这样 token 被拆到两个 delta 时不会输出半个 token，也不会漏还原。
+
+#### `piiTokenVault`
+
+进程内单例，由 `piiRedaction.ts` 写入、`piiRestore.ts` 读取，保证同一会话内同一原值对应同一 token。
+
+### 2.34c `src/piiRestore.ts`
+
+#### `type PiiTokenRestoreScope` / `parsePiiTokenRestoreScope(value): PiiTokenRestoreScope`
+
+还原范围：`text`（仅聊天文本）、`textAndEditTools`（文本 + 文件编辑工具参数）、`textAndTools`（文本 + 全部工具参数）。`parsePiiTokenRestoreScope()` 校验设置值，非法值回退到 `textAndTools`。
+
+#### `interface PiiRestoreProgress`
+
+`progress`（包装后的 `Progress<LanguageModelResponsePart>`）与 `flush()`（输出流结束时释放缓冲文本）。
+
+#### `createPiiRestoreProgress(inner, scope, modelId): PiiRestoreProgress`
+
+在 provider 的响应输出边界包装进度回调：文本 part 经 `PiiStreamRestorer.push()` 还原后重新发射；遇到非文本 part 先 `flush()` 已保留文本再处理该 part，保证 `LanguageModelTextPart` 与后续 tool call 的顺序。`LanguageModelToolCallPart` 在范围内时用 `piiTokenVault.restoreValue()` 递归还原参数并重新构造 part，命中时记录 `request.piiRestored`（info，只含 `modelId`/`toolName`/`restoredCount`）；`LanguageModelThinkingPart` 与其他 part 原样透传。该包装器只在响应方向使用，绝不用于请求载荷，从结构上避免把已脱敏内容还原后再次外发。
 
 ### 2.35 `src/secretFiles.ts`
 
@@ -1456,4 +1496,4 @@ Git 提交消息生成用的文本流：构造 contents + systemInstruction，PO
 
 #### `deriveOpeningMessage(messages): string | undefined`
 
-VS Code 不向 Chat Provider 暴露会话标题或会话 ID（`ProvideLanguageModelChatResponseOptions` 只有 `modelOptions`/`tools`/`toolMode`，`LanguageModelChatRequestMessage` 只有 `role`/`content`/`name`；Chat 视图里的标题由 Copilot 自己的会话存储生成，Provider 读不到），因此这里取会话中首条 user 消息作为**开场消息**标签，而非可见标题：拼接其文本 part，交给 `sanitizePiiPayload()` 按当前 PII 配置脱敏，折叠连续空白并截断到 80 字符（超出时补省略号）。无 user 消息或文本为空时返回 `undefined`。标签始终是脱敏后的文本，不会把原始 PII 写入日志或仪表板；需要精确定位会话时使用 `request.start` 中的 `sessionId`。
+VS Code 不向 Chat Provider 暴露会话标题或会话 ID（`ProvideLanguageModelChatResponseOptions` 只有 `modelOptions`/`tools`/`toolMode`，`LanguageModelChatRequestMessage` 只有 `role`/`content`/`name`；Chat 视图里的标题由 Copilot 自己的会话存储生成，Provider 读不到），因此这里取会话中首条 user 消息作为**开场消息**标签，而非可见标题：拼接其文本 part，交给 `sanitizePiiPayload()` 按当前 PII 配置脱敏（显式传 `tokenize: false`，标签只用于日志/仪表板，不需要还原 token），折叠连续空白并截断到 80 字符（超出时补省略号）。无 user 消息或文本为空时返回 `undefined`。标签始终是脱敏后的文本，不会把原始 PII 写入日志或仪表板；需要精确定位会话时使用 `request.start` 中的 `sessionId`。

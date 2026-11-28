@@ -80,6 +80,8 @@ export function deriveOpeningMessage(messages: readonly LanguageModelChatRequest
         enabled: config.get<boolean>("piiaiproxy.enablePiiRedaction", true),
         replacement: config.get<string>("piiaiproxy.piiRedactionReplacement", "<REDACTED>"),
         customPatterns: config.get<string[]>("piiaiproxy.piiRedactionCustomPatterns", []),
+        // Labels live only in logs/dashboard; tokens there would be meaningless.
+        tokenize: false,
     }).value.title;
     const collapsed = redacted.replace(/\s+/g, " ").trim();
     if (!collapsed) {

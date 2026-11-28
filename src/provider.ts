@@ -47,6 +47,7 @@ import type { VisionToolHistoryEntry } from "./vision/historyCodec";
 import { logger } from "./logger";
 import { l10n } from "./localize";
 import { redactOutboundRequestPayload } from "./piiRedaction";
+import { createPiiRestoreProgress, parsePiiTokenRestoreScope } from "./piiRestore";
 import { deriveOpeningMessage, getRequestOrigin, type RequestOrigin } from "./requestOrigin";
 
 /**
@@ -205,6 +206,12 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
         // Timestamp of the first real output part, used for time-to-first-token
         // and generation-only tokens/sec (excludes queueing and TTFT).
         let firstOutputPartTime: number | undefined;
+        // Restore tokens in model output exactly once, at the boundary where
+        // parts leave the provider. Request payloads are never restored.
+        const restoreScope = parsePiiTokenRestoreScope(
+            vscode.workspace.getConfiguration().get<string>("piiaiproxy.piiTokenRestoreScope")
+        );
+        const piiProgress = createPiiRestoreProgress(progress, restoreScope, model.id);
         const trackingProgress: Progress<LanguageModelResponsePart> = {
             report: (part) => {
                 try {
@@ -214,7 +221,7 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                     if (part instanceof vscode.LanguageModelTextPart) {
                         collectedOutputText.push(part.value);
                     }
-                    progress.report(part);
+                    piiProgress.progress.report(part);
                 } catch (e) {
                     console.error("[PIIAIProxy] Progress.report failed", {
                         modelId: model.id,
@@ -770,6 +777,11 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             });
             throw err;
         } finally {
+            try {
+                piiProgress.flush();
+            } catch {
+                // Progress reporting must never mask the request outcome.
+            }
             clearTimeout(timeoutId);
             const endTime = Date.now();
             const durationMs = endTime - requestStartTime;

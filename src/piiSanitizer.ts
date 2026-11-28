@@ -1,3 +1,5 @@
+import type { PiiTokenVault } from "./piiTokens";
+
 /** Minimum/maximum length of a file-derived secret worth matching. */
 const KNOWN_SECRET_MIN_LENGTH = 6;
 const KNOWN_SECRET_MAX_LENGTH = 512;
@@ -35,6 +37,14 @@ export interface PiiRedactionOptions {
      * replaced wherever it appears, regardless of the surrounding key name.
      */
     knownSecrets?: readonly string[];
+    /**
+     * Replace matches with unique per-value tokens (`PII_EMAIL_7f3a91c2`)
+     * instead of the fixed replacement, so responses can be restored later.
+     * Requires {@link vault}; has no effect without one.
+     */
+    tokenize?: boolean;
+    /** Session-scoped token map used when {@link tokenize} is enabled. */
+    vault?: PiiTokenVault;
 }
 
 export type PiiCategory =
@@ -50,6 +60,22 @@ export type PiiCategory =
     | "secret"
     | "file_secret"
     | "custom";
+
+/** Category segment embedded in restore tokens. */
+const TOKEN_CATEGORY_LABELS: Record<PiiCategory, string> = {
+    api_key: "API_KEY",
+    authentication: "CREDENTIAL",
+    private_key: "PRIVATE_KEY",
+    jwt: "JWT",
+    email: "EMAIL",
+    phone: "PHONE",
+    ssn: "SSN",
+    payment_card: "CARD",
+    private_ip: "IP",
+    secret: "SECRET",
+    file_secret: "SECRET",
+    custom: "CUSTOM",
+};
 
 export interface PiiFinding {
     category: PiiCategory;
@@ -81,6 +107,8 @@ export interface PiiFinding {
 export interface PiiSanitizationResult<T> {
     value: T;
     redactionCount: number;
+    /** Replacements that used a restore token (0 when tokenization is off). */
+    tokenizedCount: number;
     findings: PiiFinding[];
     /**
      * True when a PEM private-key header (`-----BEGIN … PRIVATE KEY-----`) was
@@ -177,42 +205,60 @@ function maskMatch(matched: string): string {
  * Collect snippets around each replacement placeholder in the fully redacted
  * string, so the surrounding context can be shown without any original value.
  */
-function buildContexts(redacted: string, replacement: string): string[] {
+function buildContexts(redacted: string, placeholders: readonly string[]): string[] {
     const contexts: string[] = [];
-    if (!replacement) {
+    const terms = [...new Set(placeholders.filter(Boolean))];
+    if (terms.length === 0) {
         return contexts;
     }
     let from = 0;
     while (contexts.length < MAX_CONTEXTS) {
-        const index = redacted.indexOf(replacement, from);
+        let index = -1;
+        let term = "";
+        for (const candidate of terms) {
+            const at = redacted.indexOf(candidate, from);
+            if (at >= 0 && (index < 0 || at < index)) {
+                index = at;
+                term = candidate;
+            }
+        }
         if (index < 0) {
             break;
         }
         const start = Math.max(0, index - CONTEXT_WINDOW);
-        const end = Math.min(redacted.length, index + replacement.length + CONTEXT_WINDOW);
+        const end = Math.min(redacted.length, index + term.length + CONTEXT_WINDOW);
         const snippet = [
             start > 0 ? "…" : "",
             redacted.slice(start, index),
-            replacement,
-            redacted.slice(index + replacement.length, end),
+            term,
+            redacted.slice(index + term.length, end),
             end < redacted.length ? "…" : "",
         ].join("").replace(/\s+/g, " ");
         contexts.push(snippet.length > CONTEXT_MAX_CHARS ? `${snippet.slice(0, CONTEXT_MAX_CHARS)}…` : snippet);
-        from = index + replacement.length;
+        from = index + term.length;
     }
     return contexts;
 }
 
 /** Build a redacted excerpt centred on the first placeholder of a value. */
-function buildExcerpt(redacted: string, replacement: string): string {
+function buildExcerpt(redacted: string, placeholders: readonly string[]): string {
     if (redacted.length <= EXCERPT_MAX_CHARS) {
         return redacted;
     }
-    const index = replacement ? redacted.indexOf(replacement) : -1;
+    let index = -1;
+    let term = "";
+    for (const candidate of placeholders) {
+        if (!candidate) continue;
+        const at = redacted.indexOf(candidate);
+        if (at >= 0 && (index < 0 || at < index)) {
+            index = at;
+            term = candidate;
+        }
+    }
     if (index < 0) {
         return `${redacted.slice(0, EXCERPT_MAX_CHARS)}…`;
     }
-    const half = Math.max(0, Math.floor((EXCERPT_MAX_CHARS - replacement.length) / 2));
+    const half = Math.max(0, Math.floor((EXCERPT_MAX_CHARS - term.length) / 2));
     const start = Math.max(0, index - half);
     const end = Math.min(redacted.length, start + EXCERPT_MAX_CHARS);
     return `${start > 0 ? "…" : ""}${redacted.slice(start, end)}${end < redacted.length ? "…" : ""}`;
@@ -365,13 +411,32 @@ function maskKnownSecret(matched: string): string {
 
 function redactString(
     input: string,
-    replacement: string,
-    customPatterns: readonly string[],
+    options: PiiRedactionOptions,
     knownSecretMatcher?: RegExp
-): { value: string; findings: PiiFinding[]; contexts: string[]; excerpt: string; privateKeyDetected: boolean } {
+): {
+    value: string;
+    findings: PiiFinding[];
+    contexts: string[];
+    excerpt: string;
+    privateKeyDetected: boolean;
+    tokenizedCount: number;
+} {
     let value = input;
     const findings: PiiFinding[] = [];
     const privateKeyDetected = containsPrivateKeyHeader(input);
+    const tokenize = options.tokenize === true && options.vault !== undefined;
+    const tokens: string[] = [];
+    let tokenizedCount = 0;
+
+    const placeholderFor = (category: PiiCategory, original: string): string => {
+        if (!tokenize) {
+            return options.replacement;
+        }
+        const token = options.vault!.createToken(TOKEN_CATEGORY_LABELS[category], original);
+        tokens.push(token);
+        tokenizedCount++;
+        return token;
+    };
 
     const replace = (
         pattern: RegExp,
@@ -398,13 +463,18 @@ function redactString(
                     const separatorIndex = matched.search(/[:=]/);
                     if (separatorIndex >= 0) {
                         const prefix = matched.slice(0, separatorIndex + 1);
-                        const rest = matched.slice(separatorIndex + 1)
-                            .replace(/^[ \t]*(?:"[^"]*"|'[^']*'|[^,;\s"}]+)/, ` ${replacement}`);
+                        const rawValue = matched.slice(separatorIndex + 1);
+                        const valueMatch = /^[ \t]*(?:"([^"]*)"|'([^']*)'|([^,;\s"}]+))/.exec(rawValue);
+                        const original = valueMatch?.[1] ?? valueMatch?.[2] ?? valueMatch?.[3] ?? rawValue.trim();
+                        const placeholder = original ? placeholderFor(category, original) : options.replacement;
+                        const rest = rawValue.replace(/^[ \t]*(?:"[^"]*"|'[^']*'|[^,;\s"}]+)/, ` ${placeholder}`);
                         return `${prefix}${rest}`;
                     }
                 }
             }
-            return replacement;
+            return typeof match === "string" && match.length > 0
+                ? placeholderFor(category, match)
+                : options.replacement;
         });
         if (count > 0) {
             findings.push({ category, path: "", count, ...(sample ? { sample } : {}) });
@@ -430,7 +500,7 @@ function redactString(
         /\b(?:(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/g;
     replace(privateIpv4, "private_ip");
 
-    for (const source of customPatterns) {
+    for (const source of options.customPatterns) {
         if (!source.trim()) {
             continue;
         }
@@ -442,12 +512,17 @@ function redactString(
         }
     }
 
+    const placeholders = tokenize
+        ? [...new Set(tokens)]
+        : [options.replacement].filter(Boolean);
+
     return {
         value,
         findings,
-        contexts: buildContexts(value, replacement),
-        excerpt: buildExcerpt(value, replacement),
+        contexts: buildContexts(value, placeholders),
+        excerpt: buildExcerpt(value, placeholders),
         privateKeyDetected,
+        tokenizedCount,
     };
 }
 
@@ -473,13 +548,16 @@ export function sanitizePiiPayload<T>(
         return {
             value: input,
             redactionCount: 0,
+            tokenizedCount: 0,
             findings: [],
             privateKeyDetected: payloadHasPrivateKey(input),
         };
     }
 
     let redactionCount = 0;
+    let tokenizedCount = 0;
     let privateKeyDetected = false;
+    const tokenize = options.tokenize === true && options.vault !== undefined;
     const findings: PiiFinding[] = [];
     const knownSecretMatcher = options.knownSecrets?.length
         ? buildKnownSecretMatcher(options.knownSecrets)
@@ -516,8 +594,9 @@ export function sanitizePiiPayload<T>(
 
     const sanitize = (value: unknown, path: string): unknown => {
         if (typeof value === "string") {
-            const result = redactString(value, options.replacement, options.customPatterns, knownSecretMatcher);
+            const result = redactString(value, options, knownSecretMatcher);
             privateKeyDetected ||= result.privateKeyDetected;
+            tokenizedCount += result.tokenizedCount;
             for (const finding of result.findings) {
                 redactionCount += finding.count;
                 mergeFinding(finding.category, path, finding.count, finding.sample, result.contexts, result.excerpt);
@@ -536,9 +615,15 @@ export function sanitizePiiPayload<T>(
                         privateKeyDetected = true;
                     }
                     if (child.trim()) {
-                        output[key] = options.replacement;
+                        const placeholder = tokenize
+                            ? options.vault!.createToken(TOKEN_CATEGORY_LABELS.secret, child)
+                            : options.replacement;
+                        if (tokenize) {
+                            tokenizedCount++;
+                        }
+                        output[key] = placeholder;
                         redactionCount++;
-                        mergeFinding("secret", childPath, 1, maskMatch(child), undefined, options.replacement);
+                        mergeFinding("secret", childPath, 1, maskMatch(child), undefined, placeholder);
                     } else {
                         output[key] = child;
                     }
@@ -554,6 +639,7 @@ export function sanitizePiiPayload<T>(
     return {
         value: sanitize(input, "") as T,
         redactionCount,
+        tokenizedCount,
         findings,
         privateKeyDetected,
     };

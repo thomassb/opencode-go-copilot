@@ -84,7 +84,9 @@ All logs use the `logger` singleton with tag format `category.subcategory`:
 
 - `request.start/end` — request start/end (start includes modelId/apiMode/baseUrl/sessionId/project/projectPath/workspaceFolders/openingMessage)
 - `request.error/timeout/delay` — request error/timeout/delay
-- `request.piiScan` — outbound request redaction attempt (debug, including project/openingMessage/modelId/apiMode/enabled/redactionCount/findings; findings' `sample` is a masked example, `contexts` are context excerpts and `messageExcerpt` is the redacted full text around the hit)
+- `request.piiScan` — outbound request redaction attempt (debug, including project/openingMessage/modelId/apiMode/enabled/tokenize/redactionCount/tokenizedCount/tokenVaultSize/findings; findings' `sample` is a masked example, `contexts` are context excerpts and `messageExcerpt` is the redacted full text around the hit)
+- `request.piiTokenized` — outbound request used restore tokens (debug, including modelId/apiMode/tokenizedCount/tokenVaultSize)
+- `request.piiRestored` — tokens in tool-call arguments restored to their original values (info, including modelId/toolName/restoredCount; never the values themselves)
 - `request.piiRedacted` — outbound request redaction hit (info, including project/openingMessage/modelId/apiMode/redactionCount/findings)
 - `request.piiPrivateKey` — a PEM private-key header was found in an outbound request (error, including modelId/apiMode/project/openingMessage; the key material itself is never logged). Logged on every occurrence; the VS Code error notification is throttled to one per minute
 - `request.sessionRotated` — session ID rotation after an upstream provider error (warn, including modelId/previousSessionId/newSessionId; vision proxy rounds additionally include visionRound)

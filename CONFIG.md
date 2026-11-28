@@ -45,7 +45,9 @@ Available in `settings.json`:
 | `piiaiproxy.readFileLines` | `0` | Automatically adjust `read_file` tool calls to read this many lines. 0 disables. |
 | `piiaiproxy.inferenceBaseUrl` | `""` | Advanced: route inference requests through a self-hosted proxy/gateway. Prefer the `OpenCodeGo: Set Proxy Base URL` command. Machine scope; usage and model list requests always use the official endpoint. |
 | `piiaiproxy.enablePiiRedaction` | `true` | Remove PII and secret-like values from outbound AI requests. |
-| `piiaiproxy.piiRedactionReplacement` | `<REDACTED>` | Replacement text used for redacted request values. |
+| `piiaiproxy.enablePiiTokenization` | `true` | Replace each redacted value with a unique token such as `PII_EMAIL_7f3a91c2`, so the model sees the token and the original value can be restored in its response. Disable to use the fixed replacement text. |
+| `piiaiproxy.piiTokenRestoreScope` | `"textAndTools"` | Where tokens in model output are restored: `text` (chat text only), `textAndEditTools` (chat text plus file-edit tool arguments) or `textAndTools` (chat text plus every tool-call argument). Thinking parts are never restored. |
+| `piiaiproxy.piiRedactionReplacement` | `<REDACTED>` | Replacement text used for redacted request values when tokenization is disabled. |
 | `piiaiproxy.piiRedactionCustomPatterns` | `[]` | Additional JavaScript regular expressions to redact from outbound request content. |
 | `piiaiproxy.piiRedactionSecretFiles` | `[".env", ".env.*"]` | Files whose values must never leave the machine. Entries are used as written: a name or glob (`.env`, `config/*.json`) goes to VS Code's file search, while a path (`config/secrets.php` workspace-relative, or an absolute path) is read directly; patterns are not widened to `**/` so scans stay cheap. Values from `.env`-style lines, PHP assignments and JSON leaves are redacted wherever they appear in outbound requests. Set to `[]` to disable. |
 

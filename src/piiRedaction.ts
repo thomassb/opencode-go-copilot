@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { logger } from "./logger";
 import { buildPiiBodyPreview, recordPiiRedactions } from "./piiDashboard";
 import { sanitizePiiPayload, type PiiRedactionOptions } from "./piiSanitizer";
+import { piiTokenVault } from "./piiTokens";
 import { getKnownSecretValues, maybeRefreshKnownSecretValues } from "./secretFiles";
 
 export interface PiiRedactionContext {
@@ -22,6 +23,8 @@ function getPiiRedactionOptions(): PiiRedactionOptions {
         replacement: config.get<string>("piiaiproxy.piiRedactionReplacement", "<REDACTED>"),
         customPatterns: config.get<string[]>("piiaiproxy.piiRedactionCustomPatterns", []),
         knownSecrets: getKnownSecretValues(),
+        tokenize: config.get<boolean>("piiaiproxy.enablePiiTokenization", true),
+        vault: piiTokenVault,
     };
 }
 
@@ -77,9 +80,21 @@ export function redactOutboundRequestPayload<T>(payload: T, context: PiiRedactio
         project: context.project,
         openingMessage: context.openingMessage,
         enabled: options.enabled,
+        tokenize: options.tokenize === true,
         redactionCount: result.redactionCount,
+        tokenizedCount: result.tokenizedCount,
+        tokenVaultSize: piiTokenVault.size,
         findings: result.findings,
     });
+
+    if (result.tokenizedCount > 0) {
+        logger.debug("request.piiTokenized", {
+            modelId: context.modelId,
+            apiMode: context.apiMode,
+            tokenizedCount: result.tokenizedCount,
+            tokenVaultSize: piiTokenVault.size,
+        });
+    }
 
     if (result.privateKeyDetected) {
         alertPrivateKeyDetected(context);
