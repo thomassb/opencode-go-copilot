@@ -509,6 +509,7 @@
 		"test:temperature-preset": "npm run compile && node scripts/test-temperature-preset.mjs",
 		"test:pii-redaction": "npm run compile && node scripts/test-pii-redaction.mjs",
 		"test:pii-tokenization": "npm run compile && node scripts/test-pii-tokenization.mjs",
+		"test:models-live": "npm run compile && node scripts/test-all-models-live.mjs",
 		"lint": "eslint",
 		"watch": "tsc -watch -p ./",
 		"build": "npx @vscode/vsce package -o extension.vsix",
