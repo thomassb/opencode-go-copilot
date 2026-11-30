@@ -507,9 +507,34 @@ async function sendModelRequest(modelId, options, deps) {
 // ── Model selection ──
 
 async function selectModels(args, deps) {
-    const { ensureModelsDevLoaded, getCatalogProviderModelIds, getApiModelIds, isModelDeprecated } = deps;
+    const {
+        ensureModelsDevLoaded,
+        getCatalogProviderModelIds,
+        getApiModelEntries,
+        isApiFetchSuccessful,
+        isChatApiModel,
+        apiModelToCatalogEntry,
+        registerProviderModelEntries,
+        isModelDeprecated,
+    } = deps;
 
     await ensureModelsDevLoaded();
+
+    // Register models advertised by the live API but missing from the catalog
+    // before reading the catalogue, so externally enabled models are testable.
+    let apiIds = null;
+    if (args.apiKey) {
+        const apiModels = await getApiModelEntries(args.apiKey);
+        if (apiModels.length > 0 || isApiFetchSuccessful()) {
+            const chatEntries = apiModels.flatMap((model) => {
+                if (!isChatApiModel(model)) return [];
+                const entry = apiModelToCatalogEntry(model);
+                return entry ? [entry] : [];
+            });
+            registerProviderModelEntries("opencode-go", chatEntries);
+            apiIds = new Set(chatEntries.map((entry) => entry.id));
+        }
+    }
 
     const catalogueIds = [...new Set(getCatalogProviderModelIds("opencode-go"))];
     if (catalogueIds.length === 0) {
@@ -518,8 +543,7 @@ async function selectModels(args, deps) {
 
     let candidates = catalogueIds;
     if (args.apiKey) {
-        const apiIds = await getApiModelIds(args.apiKey);
-        if (apiIds.size > 0) {
+        if (apiIds && apiIds.size > 0) {
             const before = candidates;
             candidates = candidates.filter((id) => apiIds.has(id));
             console.log(`API model list: ${apiIds.size} ID(s); catalogue: ${catalogueIds.length}; offered: ${candidates.length}`);
@@ -606,7 +630,11 @@ async function main() {
         resolveModelMeta: catalogModels.resolveModelMeta,
         getCatalogModelConfig: catalogModels.getCatalogModelConfig,
         isModelDeprecated: catalogModels.isModelDeprecated,
-        getApiModelIds: loadCompiled("apiModelList.js").getApiModelIds,
+        getApiModelEntries: loadCompiled("apiModelList.js").getApiModelEntries,
+        isApiFetchSuccessful: loadCompiled("apiModelList.js").isApiFetchSuccessful,
+        isChatApiModel: loadCompiled("apiModelList.js").isChatApiModel,
+        apiModelToCatalogEntry: loadCompiled("apiModelList.js").apiModelToCatalogEntry,
+        registerProviderModelEntries: modelsDev.registerProviderModelEntries,
         createRetryConfig: utils.createRetryConfig,
         executeWithRetry: utils.executeWithRetry,
         validateBaseUrl: utils.validateBaseUrl,

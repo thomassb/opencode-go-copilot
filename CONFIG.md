@@ -26,7 +26,7 @@ Available in `settings.json`:
 | `piiaiproxy.temperature` | `null` | Temperature (0.0 - 2.0) used when `modelPreset` is `custom`. |
 | `piiaiproxy.top_p` | `null` | top_p (0.0 - 1.0) used when `modelPreset` is `custom`. |
 | `piiaiproxy.modelPresets` | built-in presets | Preset definitions (`id`, `label`, optional `temperature` / `top_p`; omit temperature to send no parameter). |
-| `piiaiproxy.enableAutoModelDiscovery` | `true` | Filter the model picker to models available on the API. |
+| `piiaiproxy.enableAutoModelDiscovery` | `true` | Filter the model picker to models available on the API, and add chat models served by the API but not yet in the models.dev catalog (using the API's own protocol/limit/reasoning metadata). |
 | `piiaiproxy.showDeprecatedModels` | `false` | Show models marked as deprecated in the models.dev catalog. |
 | `piiaiproxy.modelsDevUpdateInterval` | `60000` | Cache TTL (ms) for checking model updates. Minimum 30000. |
 | `piiaiproxy.enableThirdPartyTokenIndicator` | `true` | Show the advanced token indicator in the status bar tooltip. |

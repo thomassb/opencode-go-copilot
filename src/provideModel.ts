@@ -2,8 +2,20 @@ import * as vscode from "vscode";
 import { CancellationToken, LanguageModelChatInformation, PrepareLanguageModelChatModelOptions } from "vscode";
 
 import { logger } from "./logger";
-import { getApiModelIds, clearApiModelCache } from "./apiModelList";
-import { ensureModelsDevLoaded, clearModelsDevCache, getCatalogProviderModelIds } from "./modelsDev";
+import {
+    apiModelToCatalogEntry,
+    clearApiModelCache,
+    getApiModelEntries,
+    isApiFetchSuccessful,
+    isChatApiModel,
+} from "./apiModelList";
+import {
+    clearModelsDevCache,
+    clearProviderModelEntries,
+    ensureModelsDevLoaded,
+    getCatalogProviderModelIds,
+    registerProviderModelEntries,
+} from "./modelsDev";
 import { buildCatalogModelInfo, isModelDeprecated } from "./catalogModels";
 import { delay } from "./utils";
 
@@ -15,16 +27,50 @@ let cachedDiscoveredInfos: LanguageModelChatInformation[] | null = null;
 
 /**
  * Build the full OpenCode Go model list from the catalog.
+ *
+ * When auto discovery is enabled, the live `/models` response is registered
+ * as a supplemental metadata source before the catalog is read. This makes
+ * models that models.dev has not published for the provider yet — including
+ * externally enabled models — appear in the picker with the protocol, limits
+ * and reasoning capabilities advertised by the API. Catalog entries always
+ * win when both sources define the same ID.
+ *
  * When the API model list is available, models the server does not serve are
  * filtered out (this also drops stale/dirty IDs the API may return, e.g. ones
- * absent from the catalog). When the API is unreachable, the full catalog list
- * is returned.
+ * absent from both the catalog and the live response). When the API is
+ * unreachable, the full catalog list is returned.
  */
 async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageModelChatInformation[] | null> {
     // The catalog governs model behaviour (apiMode, thinking, vision, context
     // limits) and the API base URL — it must be loaded first.
     await ensureModelsDevLoaded();
 
+    // Optionally discover models from the actual API and register the ones the
+    // catalog does not know about yet.
+    let apiModelIds: Set<string> | null = null;
+    const config = vscode.workspace.getConfiguration();
+    const enableAutoDiscovery = config.get<boolean>("piiaiproxy.enableAutoModelDiscovery", true);
+    if (enableAutoDiscovery) {
+        const apiKey = await secrets.get("piiaiproxy.apiKey");
+        const apiModels = await getApiModelEntries(apiKey);
+        // A successful empty response clears stale supplemental entries; a
+        // failed request with no cache leaves the previous set untouched.
+        if (apiModels.length > 0 || isApiFetchSuccessful()) {
+            const chatEntries = apiModels.flatMap((model) => {
+                if (!isChatApiModel(model)) return [];
+                const entry = apiModelToCatalogEntry(model);
+                return entry ? [entry] : [];
+            });
+            registerProviderModelEntries(GO_PROVIDER_ID, chatEntries);
+            apiModelIds = new Set(chatEntries.map((entry) => entry.id));
+        }
+    } else {
+        // Auto discovery was disabled after a previous pass; drop the models
+        // that only exist because of the live API.
+        clearProviderModelEntries(GO_PROVIDER_ID);
+    }
+
+    // Read the catalog after registration so API-only models are included.
     const catalogIds = getCatalogProviderModelIds(GO_PROVIDER_ID);
     if (catalogIds.length === 0) {
         logger.info("models.discovery", {
@@ -34,16 +80,9 @@ async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageMo
         return null;
     }
 
-    // Optionally filter against the actual API model list
     let availableIds = catalogIds;
-    const config = vscode.workspace.getConfiguration();
-    const enableAutoDiscovery = config.get<boolean>("piiaiproxy.enableAutoModelDiscovery", true);
-    if (enableAutoDiscovery) {
-        const apiKey = await secrets.get("piiaiproxy.apiKey");
-        const apiModelIds = await getApiModelIds(apiKey);
-        if (apiModelIds.size > 0) {
-            availableIds = catalogIds.filter((id) => apiModelIds.has(id));
-        }
+    if (apiModelIds && apiModelIds.size > 0) {
+        availableIds = catalogIds.filter((id) => apiModelIds.has(id));
     }
 
     // Drop deprecated models from the picker unless the user opts in to see them
@@ -55,6 +94,7 @@ async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageMo
     logger.info("models.discovery", {
         action: "catalog_loaded",
         catalogCount: catalogIds.length,
+        apiCount: apiModelIds?.size ?? 0,
         availableCount: infos.length,
         ids: infos.map((i) => i.id).join(", "),
     });
@@ -74,6 +114,7 @@ export function resetAutoDiscoveryState(): void {
     cachedDiscoveredInfos = null;
     clearApiModelCache();
     clearModelsDevCache();
+    clearProviderModelEntries();
     logger.info("models.discovery", {
         action: "reset",
     });

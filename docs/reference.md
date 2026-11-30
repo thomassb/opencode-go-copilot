@@ -76,12 +76,12 @@ src/
 | `modelOverrides.ts` | ~65 | 每模型覆盖表 `MODEL_OVERRIDES`（全部可选字段）+ `ModelMetaOverride` 类型；仅维护 models.dev 无法表达或表达错误的内容（Anthropic/Google apiMode、adaptive、`reasoning_split`、Gemini 思考常开、GPT Luna 不支持 temperature、GLM-5.3 与 Beam Free 不支持 thinking 字段等） |
 | `temperaturePreset.ts` | ~55 | `applyTemperaturePreset()`：按当前预设决定发送的 temperature/top_p；`default` 档位两者都不发送，`supportsTemperature=false` 的模型一律不发送；由 `scripts/test-temperature-preset.mjs` 验证 |
 | `types.ts` | ~95 | `OpenCodeGoModelItem`, `ModelPreset`, `ModelsResponse`, `RetryConfig` 等类型 |
-| `apiModelList.ts` | ~90 | API 模型列表获取：固定访问官方控制面 `https://opencode.ai/zen/go/v1/models` 拉取可用模型 ID，1 分钟缓存，静默降级；不再复用目录的推理 base（#144） |
+| `apiModelList.ts` | ~300 | API 模型列表获取与目录适配：固定访问官方控制面 `https://opencode.ai/zen/go/v1/models` 拉取完整模型条目，1 分钟缓存、静默降级；`apiModelToCatalogEntry()` 把 API 元数据（协议端点、limit、reasoning、modalities）转换为目录条目，供目录未收录的外部模型使用；不再复用目录的推理 base（#144） |
 | `goUsage.ts` | ~240 | Go 套餐用量拉取：固定访问官方控制面 `GET https://opencode.ai/zen/go/v1/usage` 拉取 5h/周/月窗口用量与 `useBalance`，5 分钟 TTL 缓存、失败保留旧值，宽容解析字段名（percent/usagePercent、resetsAt/resetInSec），格式化重置倒计时/摘要；不再复用目录的推理 base（#144） |
 | `modelsDev.ts` | ~440 | models.dev 目录拉取与查询：三级回退链（官方 → 镜像 → 硬编码列表），从 `catalog.json` 下载并索引全局模型与服务商，支持短 ID 匹配、provider 查询、`reasoning_options`/思考模式/视觉/预算推断，1 分钟缓存 |
 | `commonApi.ts` | ~477 | `CommonApi<TMessage,TRequestBody>` 抽象基类（图片存储、工具调用拦截、User-Agent 配置读取） |
 | `endpoints.ts` | ~20 | 官方控制面端点常量 `OFFICIAL_CONTROL_PLANE_BASE_URL`；用量与模型列表请求固定使用该地址，不跟随目录推理 base 或推理代理覆盖 |
-| `provideModel.ts` | ~120 | 模型信息提供函数：以 catalog 的 `opencode-go` provider 全量构建列表（可选按 API 列表过滤）；1 分钟间隔缓存与并发去重 |
+| `provideModel.ts` | ~150 | 模型信息提供函数：以 catalog 的 `opencode-go` provider 构建列表，自动发现开启时把 API `/models` 中目录未收录的聊天模型注册为补充条目，再按 API 列表过滤；1 分钟间隔缓存与并发去重 |
 | `provideToken.ts` | ~100 | Token 用量计算 |
 | `requestUsageLog.ts` | ~115 | 每次请求的 token 用量与吞吐日志字段：`computeCacheHitRate()` / `formatCacheHitRate()` / `computeTokensPerSecond()` / `formatTokensPerSecond()` / `buildRequestUsageLog()`，供 `request.end` 日志使用（由 `scripts/test-request-usage-log.mjs` 验证） |
 | `utils.ts` | ~570 | 工具函数（重试、角色映射、Base URL 覆盖/校验、OpenAI Chat/Responses 工具格式转换等） |
@@ -430,17 +430,35 @@ API 实现的抽象基类。
 
 ### 2.7 `src/apiModelList.ts`
 
+#### `getApiModelEntries(apiKey): Promise<ApiModelEntry[]>`
+
+从固定控制面 `https://opencode.ai/zen/go/v1/models` 拉取完整模型条目（`id`、`type`、`name`、`limit`、`capabilities`、`modalities`、`api`、`recommended_api` 等）并缓存 1 分钟（不再使用目录的推理 base，修复 #144）。API 不可用时返回上次缓存，无缓存时返回空数组。内部 `fetchApiModelList()` 使用 10 秒 `AbortSignal.timeout(10000)`，超时后记录警告并抛出普通 `Error`（非 AbortError）以保留调用方缓存；无 `id` 的条目被丢弃。
+
 #### `getApiModelIds(apiKey): Promise<Set<string>>`
 
-从固定控制面 `https://opencode.ai/zen/go/v1/models` 拉取可用模型 ID 列表并返回 Set（不再使用目录的推理 base，修复 #144）。使用内存缓存（1 分钟 TTL），API 不可用时返回空 Set 或上次缓存。内部 `fetchApiModelList()` 使用 10 秒 `AbortSignal.timeout(10000)`，超时后记录警告并抛出普通 `Error`（非 AbortError）以保留调用方缓存。导出 `isApiFetchSuccessful()` 检查上次请求是否成功。
+基于 `getApiModelEntries()` 返回可用模型 ID 的 Set，保留原有调用约定。
+
+#### `isChatApiModel(model): boolean`
+
+判断 API 条目是否为聊天模型：`type` 缺失或为 `"chat"` 时返回 true；`embedding`、`decision` 等非聊天类型返回 false。
+
+#### `apiModelToCatalogEntry(model): ModelsDevEntry | undefined`
+
+把 `/models` 条目转换为 models.dev 形状的目录条目，供 `modelsDev.registerProviderModelEntries()` 注册。非聊天或无效条目返回 `undefined`。转换规则：
+
+- `recommended_api` 命中聊天协议端点时使用该端点，否则按 `chat-completions` → `responses` → `messages` → `generate-content` → `interactions` 顺序回退；端点 `sdk.aisdk` 写入 `provider.npm`（缺失时按端点推断 `@ai-sdk/openai-compatible` / `@ai-sdk/openai` / `@ai-sdk/anthropic` / `@ai-sdk/google`），`base_url` 写入 `provider.api`，从而让 `deduceApiModeFromCatalog()` 选择正确协议。
+- `limit`、`modalities`（含 `image/`/`video/` MIME → `attachment`）、`capabilities.tools.supported`、`capabilities.temperature`、`capabilities.structured_output`、`cost.text` 直接映射。
+- `capabilities.reasoning`：`toggle` 生成 `{"type":"toggle"}`（排在 effort 前，确保可关闭思考）、`effort` 生成 `{"type":"effort","values":[...]}`、`budget.max` 生成 `{"type":"budget_tokens","max":N}`；`default.value` 写入 `default_reasoning_effort`。
+
+由 `scripts/test-api-model-catalog.mjs` 验证 `/models` 解析、非聊天条目过滤、转换/注册以及 `resolveModelMeta()` / `buildCatalogModelInfo()` 的协议、limit、reasoning、vision 与温度覆盖。
 
 #### `isApiFetchSuccessful(): boolean`
 
-返回最近一次 API 模型列表拉取是否成功。用于模型提供者决定是否应用 API 过滤。
+返回最近一次 API 模型列表拉取是否成功。模型提供者据此决定是否应用 API 过滤，以及在成功但返回空列表时清空陈旧的补充条目。
 
 #### `clearApiModelCache(): void`
 
-清除缓存的 API 模型 ID 列表和 `lastFetchSuccess` 状态。由 `resetAutoDiscoveryState()` 在强制刷新时调用，确保后续调用重新拉取最新模型列表。
+清除缓存的 API 模型条目和 `lastFetchSuccess` 状态。由 `resetAutoDiscoveryState()` 在强制刷新时调用，确保后续调用重新拉取最新模型列表。
 
 ---
 
@@ -448,7 +466,7 @@ API 实现的抽象基类。
 
 #### `interface ModelsDevEntry`
 
-`{ id, name?, family?, reasoning?, tool_call?, structured_output?, temperature?, attachment?, modalities?, limit? }` — models.dev 数据库中单个模型条目的接口。
+`{ id, name?, family?, reasoning?, reasoning_options?, default_reasoning_effort?, tool_call?, structured_output?, temperature?, attachment?, modalities?, limit?, provider?, cost? }` — models.dev 数据库中单个模型条目的接口。`default_reasoning_effort` 仅由 API 派生的补充条目使用（models.dev 通过 effort 顺序表达默认值）。
 
 #### `ensureModelsDevLoaded(): Promise<void>`
 
@@ -484,15 +502,23 @@ API 实现的抽象基类。
 
 #### `getCatalogProviderModelEntry(providerId, modelId): ModelsDevEntry | undefined`
 
-获取服务商专属的模型条目（provider 条目优先于全局条目，含 `reasoning_options`、`interleaved`、`cost` 等）。
+获取服务商专属的模型条目（provider 条目优先于全局条目，含 `reasoning_options`、`interleaved`、`cost` 等）。真实目录条目优先；目录未收录时回退到 `registerProviderModelEntries()` 注册的 API 补充条目。
 
 #### `getCatalogProviderModelIds(providerId): string[]`
 
-获取服务商提供的全部模型 ID 列表（未加载时返回空数组）。
+获取服务商提供的全部模型 ID 列表：先返回目录条目，再追加 API 补充条目中目录未收录的 ID；均未加载时返回空数组。
+
+#### `registerProviderModelEntries(providerId, entries): void`
+
+注册从服务商实时 API 发现、但 models.dev 目录尚未收录的模型（通常是外部启用的模型）。整批替换该服务商上一次的补充条目；相同 ID 的真实目录条目始终优先。
+
+#### `clearProviderModelEntries(providerId?): void`
+
+清除 API 补充条目；省略 `providerId` 时清除全部。由 `resetAutoDiscoveryState()` 在强制刷新时调用。
 
 #### `inferThinkingMode(entry) / inferSupportsDisablingReasoning(entry) / inferReasoningEfforts(entry) / inferDefaultReasoningEffort(entry) / inferVision(entry) / inferThinkingBudget(entry)`
 
-从目录条目推断：思考模式（`reasoning_options` 非空 → switchable，空但 `reasoning=true` → always；与 Chat/Anthropic 协议关闭思考的方式 `thinking` 标志解耦）、思考强度列表（`effort` 类型 values）、默认强度（最高档）、视觉能力（`attachment`/`modalities`）、思考预算（`budget_tokens` 的 min/max）。`inferSupportsDisablingReasoning()` 判断目录是否声明 `none`/`disabled` effort 档（或 toggle 型开关），**仅**由 Responses 协议适配器用于决定是否发送 `reasoning.effort="none"`：未声明关闭档位的 Responses 模型不发该值，避免端点拒绝；Chat/Anthropic 协议不受影响。
+从目录条目推断：思考模式（`reasoning_options` 非空 → switchable，空但 `reasoning=true` → always；与 Chat/Anthropic 协议关闭思考的方式 `thinking` 标志解耦）、思考强度列表（`effort` 类型 values）、默认强度（`default_reasoning_effort` 优先，否则最高档）、视觉能力（`attachment`/`modalities`）、思考预算（`budget_tokens` 的 min/max）。`inferSupportsDisablingReasoning()` 判断目录是否声明 `none`/`disabled` effort 档（或 toggle 型开关），**仅**由 Responses 协议适配器用于决定是否发送 `reasoning.effort="none"`：未声明关闭档位的 Responses 模型不发该值，避免端点拒绝；Chat/Anthropic 协议不受影响。
 
 #### `clearModelsDevCache(): void`
 
@@ -508,15 +534,15 @@ API 实现的抽象基类。
 
 #### `prepareLanguageModelChatInformation(options, _token, _secrets): Promise<LanguageModelChatInformation[]>`
 
-获取模型信息列表。模型列表完全由 `models.dev` 目录驱动：`runCatalogPass()` 以 catalog 的 `opencode-go` provider 全量模型构建列表（可选按 API `/models` 列表过滤可用性；API 不可用时显示目录全量）。刷新频率由 `piiaiproxy.modelsDevUpdateInterval` 控制（默认 1 分钟）：该值充当限速器，去重 VS Code 启动时多个并发 `activate()` 调用产生的刷新，同时保证每次激活与超过间隔的模型选择器打开都会刷新。目录不可用（加载失败且无缓存）时返回空列表，待下次拉取恢复。扩展每次激活时由 `extension.ts` 非阻塞调用本函数预热刷新。
+获取模型信息列表。模型列表以 `models.dev` 目录为主：`runCatalogPass()` 以 catalog 的 `opencode-go` provider 全量模型构建列表。自动发现开启时，先拉取 API `/models` 完整条目并把目录未收录的聊天模型注册为补充条目（使用 API 声明的协议、limit、reasoning、modalities 等元数据），再按 API 列表过滤可用性；目录条目与 API 补充条目中同一 ID 以目录为准。API 不可用时显示目录全量。刷新频率由 `piiaiproxy.modelsDevUpdateInterval` 控制（默认 1 分钟）：该值充当限速器，去重 VS Code 启动时多个并发 `activate()` 调用产生的刷新，同时保证每次激活与超过间隔的模型选择器打开都会刷新。目录不可用（加载失败且无缓存）时返回空列表，待下次拉取恢复。扩展每次激活时由 `extension.ts` 非阻塞调用本函数预热刷新。
 
 #### `runCatalogPass(secrets): Promise<LanguageModelChatInformation[] | null>`
 
-目录加载失败时返回 null（保持旧缓存）；否则构建 Go 模型列表并记录 `models.discovery` 日志。
+目录加载失败时返回 null（保持旧缓存）；否则注册 API 补充模型、构建 Go 模型列表并记录 `models.discovery` 日志（含 `catalogCount` / `apiCount` / `availableCount`）。
 
 #### `resetAutoDiscoveryState(): void`
 
-重置所有缓存状态：清除 `cachedDiscoveredInfos`、`isUpdatingModelsDev` 等内部状态，并调用 `clearApiModelCache()` 和 `clearModelsDevCache()` 一并清空 API 模型列表和 models.dev 目录缓存。由 `piiaiproxy.updateModelList` 命令在强制刷新时调用。
+重置所有缓存状态：清除 `cachedDiscoveredInfos`、`isUpdatingModelsDev` 等内部状态，并调用 `clearApiModelCache()`、`clearModelsDevCache()` 和 `clearProviderModelEntries()` 一并清空 API 模型列表、models.dev 目录缓存和 API 补充条目。由 `piiaiproxy.updateModelList` 命令在强制刷新时调用。
 
 ---
 

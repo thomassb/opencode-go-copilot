@@ -58,6 +58,11 @@ export interface ModelsDevEntry {
     description?: string;
     reasoning?: boolean;
     reasoning_options?: ReasoningOption[];
+    /**
+     * Default reasoning effort. Only API-derived supplemental entries set
+     * this; models.dev expresses the default through effort ordering.
+     */
+    default_reasoning_effort?: string;
     tool_call?: boolean;
     structured_output?: boolean;
     temperature?: boolean;
@@ -120,6 +125,11 @@ let metadataMap: Map<string, ModelsDevEntry> | null = null;
 let shortIdMap: Map<string, ModelsDevEntry> | null = null;
 /** Provider catalog keyed by provider ID. */
 let providersMap: Map<string, CatalogProvider> | null = null;
+/**
+ * Models discovered from a provider's live API but absent from the catalog,
+ * keyed by provider ID then model ID. Catalog entries always take precedence.
+ */
+const supplementalProviderModels = new Map<string, Map<string, ModelsDevEntry>>();
 let cacheTimestamp = 0;
 /** Whether the last fetch attempt succeeded. Used to retry sooner after failure. */
 let lastLoadFailed = false;
@@ -383,7 +393,7 @@ export function getCatalogProviderBaseUrl(providerId: string, fallbackUrl: strin
  * @param fallbackUrl - Fallback URL if neither the model nor provider is known
  */
 export function getCatalogModelBaseUrl(providerId: string, modelId: string, fallbackUrl: string): string {
-    const modelApi = providersMap?.get(providerId)?.models?.[modelId]?.provider?.api;
+    const modelApi = getCatalogProviderModelEntry(providerId, modelId)?.provider?.api;
     if (typeof modelApi === "string" && modelApi.trim()) {
         return modelApi.trim().replace(/\/+$/, "") + "/";
     }
@@ -402,7 +412,46 @@ export function getCatalogProviderModelEntry(
     providerId: string,
     modelId: string
 ): ModelsDevEntry | undefined {
-    return providersMap?.get(providerId)?.models?.[modelId];
+    return (
+        providersMap?.get(providerId)?.models?.[modelId] ??
+        supplementalProviderModels.get(providerId)?.get(modelId)
+    );
+}
+
+/**
+ * Register models discovered from a provider's live API but missing from the
+ * models.dev catalog. The full list replaces the previous supplemental set for
+ * the provider; real catalog entries still win when both define an ID.
+ *
+ * @param providerId - Provider ID (e.g. "opencode-go").
+ * @param entries - Converted catalog entries (see `apiModelToCatalogEntry`).
+ */
+export function registerProviderModelEntries(
+    providerId: string,
+    entries: Iterable<ModelsDevEntry>
+): void {
+    const byId = new Map<string, ModelsDevEntry>();
+    for (const entry of entries) {
+        if (entry?.id) byId.set(entry.id, entry);
+    }
+    if (byId.size === 0) {
+        supplementalProviderModels.delete(providerId);
+    } else {
+        supplementalProviderModels.set(providerId, byId);
+    }
+}
+
+/**
+ * Remove supplemental provider models registered from the live API.
+ *
+ * @param providerId - Provider ID to clear; omit to clear every provider.
+ */
+export function clearProviderModelEntries(providerId?: string): void {
+    if (providerId) {
+        supplementalProviderModels.delete(providerId);
+    } else {
+        supplementalProviderModels.clear();
+    }
 }
 
 /**
@@ -413,7 +462,15 @@ export function getCatalogProviderModelEntry(
  */
 export function getCatalogProviderModelIds(providerId: string): string[] {
     const models = providersMap?.get(providerId)?.models;
-    return models ? Object.keys(models) : [];
+    const supplemental = supplementalProviderModels.get(providerId);
+    if (!models && !supplemental) return [];
+
+    // Catalog order first, then API-discovered models the catalog lacks.
+    const ids = new Set(models ? Object.keys(models) : []);
+    for (const id of supplemental?.keys() ?? []) {
+        ids.add(id);
+    }
+    return [...ids];
 }
 
 // ── Inference helpers ──
@@ -487,6 +544,7 @@ export function inferReasoningEfforts(entry: ModelsDevEntry): string[] | undefin
  * Returns the last (highest) effort value, or "enabled" if no effort values.
  */
 export function inferDefaultReasoningEffort(entry: ModelsDevEntry): string {
+    if (entry.default_reasoning_effort) return entry.default_reasoning_effort;
     const efforts = inferReasoningEfforts(entry);
     if (efforts && efforts.length > 0) return efforts[efforts.length - 1];
     return "enabled";

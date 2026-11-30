@@ -109,6 +109,9 @@ export const MODEL_OVERRIDES: Record<string, ModelMetaOverride> = {
     // provider default (temperature 1), parameter present → 400. The Chat
     // Completions path tolerates it, but no request should carry it.
     "gpt-5.6-luna": { supportsTemperature: false },
+    // GPT-6.1 Sol is also an OpenAI Responses model and does not accept
+    // temperature (models.dev capabilities list Temperature = No).
+    "gpt-6.1-sol": { supportsTemperature: false },
     "gpt-6-luna": { supportsTemperature: false },
 
     // ── Google Gemini ── native generateContent protocol. Gemini 4 Argon

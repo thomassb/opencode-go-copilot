@@ -14,7 +14,7 @@
 | --- | --- |
 | **Chat 模型提供商** | 实现 `LanguageModelChatProvider` 接口，向 VS Code 注册为 `piiaiproxy` 厂商 |
 | **多模型支持** | 模型列表完全由 `models.dev` 目录驱动（`catalog.json` 的 `opencode-go` 服务商），覆盖 GLM、Kimi、DeepSeek、MiMo、MiniMax、Qwen 等全系列模型（含 gpt-5.6-luna、grok-4.5、hy3、qwen3.8-max 等新模型），统一通过推理强度选择器切换思考模式。元数据（上下文长度、视觉、思考模式、温度支持、API 端点等）全部自动获取，无需硬编码模型列表 |
-| **自动模型发现** | 模型列表以 `models.dev` 目录为唯一数据源（1 分钟 TTL 缓存，兼作启动并发激活去重）。通过 `piiaiproxy.enableAutoModelDiscovery` 配置（默认开启）控制是否从 `/zen/go/v1/models` 获取实际可用列表过滤模型选择器（不可用模型隐藏，API 不可用则显示目录全量）。服务商 URL、模型列表、参数（含 `reasoning_options` 思考强度）均从目录自动获取；API 不可用时目录不可用的降级为空列表，待下次拉取恢复 |
+| **自动模型发现** | 模型列表以 `models.dev` 目录为主（1 分钟 TTL 缓存，兼作启动并发激活去重）。通过 `piiaiproxy.enableAutoModelDiscovery` 配置（默认开启）控制是否从 `/zen/go/v1/models` 获取实际可用列表过滤模型选择器（不可用模型隐藏，API 不可用则显示目录全量）。开启时 API `/models` 返回但目录未收录的聊天模型会按 API 元数据（协议端点、limit、reasoning、modalities）注册为补充目录条目，外部启用的模型无需等待目录收录即可显示；同一 ID 以真实目录条目为准，非聊天条目被忽略。服务商 URL、模型列表、参数（含 `reasoning_options` 思考强度）优先从目录自动获取；API 不可用时目录不可用的降级为空列表，待下次拉取恢复 |
 | **目录容灾回退** | 目录获取采用三级回退链：官方 `models.dev`（10 秒超时）→ 镜像（`piiaiproxy.modelsDevMirrorUrl`，默认 `https://modelsdev-mirror.onesoft.top/catalog.json`，30 秒超时，请求头携带 `platform: pii-ai-proxy-copilot` 及可选 `x-mirror-token`）→ 硬编码兜底目录快照。镜像/兜底命中时按 1 分钟间隔持续重试官方源，官方恢复后自动切回 |
 | **四 API 模式** | 根据 `models.dev` 的模型级 `provider.npm`（缺失时继承服务商 `npm`）区分 **OpenAI 兼容格式** (`/chat/completions`)、**OpenAI Responses 格式** (`/responses`)、**Anthropic 格式** (`/v1/messages`) 和 **Google Gemini 原生格式** (`/models/{model}:streamGenerateContent?alt=sse`)；旧目录缺少适配器信息时才使用 family 启发式兜底 |
 | **流式推理** | 支持 SSE (Server-Sent Events) 流式响应，实时输出文本和工具调用 |
@@ -49,15 +49,15 @@
 
 ### 1.3 模型清单
 
-> **模型列表 100% 由 `models.dev` 目录驱动**（`catalog.json`，1 分钟缓存）。模型 ID、显示名、上下文长度、输出上限、视觉能力、思考模式、思考强度、温度支持、API 端点 URL 均从目录自动获取，无内置硬编码模型列表。`src/modelOverrides.ts` 仅维护 models.dev 无法表达的少量覆盖项（如 Anthropic 格式的 apiMode、`reasoning_split` 参数）。
+> **模型列表以 `models.dev` 目录为主**（`catalog.json`，1 分钟缓存）。模型 ID、显示名、上下文长度、输出上限、视觉能力、思考模式、思考强度、温度支持、API 端点 URL 均从目录自动获取，无内置硬编码模型列表。自动发现开启时，API `/models` 返回但目录尚未收录的聊天模型会以 API 元数据（协议端点、limit、reasoning、modalities、capabilities）转换为目录条目并注册为补充来源；同一 ID 的真实目录条目始终优先。`src/modelOverrides.ts` 仅维护目录/API 无法表达的少量覆盖项（如 Anthropic 格式的 apiMode、`reasoning_split` 参数、Responses 模型不支持 temperature）。
 
 #### 模型来源
 
 | 服务商 (Provider) | 来源 | 过滤规则 | 分组 (family) |
 | --- | --- | --- | --- |
-| `opencode-go`（OpenCode Go） | `catalog.json` → `providers["opencode-go"].models` | 可选按 API `/models` 列表过滤可用性 | `piiaiproxy` |
+| `opencode-go`（OpenCode Go） | `catalog.json` → `providers["opencode-go"].models`；自动发现开启时追加 API `/models` 中目录未收录的聊天模型 | 可选按 API `/models` 列表过滤可用性；非聊天（embedding/decision）条目不进入选择器；目录条目优先 | `piiaiproxy` |
 
-> Go 服务商当前收录模型包括但不限于：`glm-5/5.1/5.2/5.3/5.3-flash`、`kimi-k3/k2.5/k2.6/k2.7-code`、`deepseek-v4-pro/flash`、`mimo-v2-pro/omni/v2.5-pro/v2.5`、`minimax-m3/m2.7/m2.5`、`qwen3.5/3.6/3.7-plus`、`qwen3.7-max`、`qwen3.8-max`、`gpt-5.6-luna`、`grok-4.5`、`claude-haiku-5-5`、`hy3`、`gemini-4-argon-contributor` 等。实际显示取决于目录收录与 API 可用性。
+> Go 服务商当前收录模型包括但不限于：`glm-5/5.1/5.2/5.3/5.3-flash`、`kimi-k3/k2.5/k2.6/k2.7-code`、`deepseek-v4-pro/flash`、`mimo-v2-pro/omni/v2.5-pro/v2.5`、`minimax-m3/m2.7/m2.5`、`qwen3.5/3.6/3.7-plus`、`qwen3.7-max`、`qwen3.8-max`、`gpt-5.6-luna`、`gpt-6.1-sol`、`grok-4.5`、`claude-haiku-5-5`、`hy3`、`gemini-4-argon-contributor` 等。实际显示取决于目录收录、API 可用性与 API 补充发现（外部启用的模型无需等待目录收录即可显示）。
 > 兜底快照：`src/hardcodedModelList.ts` 内置 2026-10-18 的官方目录快照，含 opencode-go（32 个）的**完整模型元数据**（limit、cost、reasoning_options、attachment、modalities 等），仅作官方目录与镜像均不可达时的最后防线。发布构建（`.github/workflows/release.yml`）会先运行 `scripts/update-hardcoded-catalog.mjs` 自动刷新该快照（拉取官方目录 → 提取服务商 → 重写文件），失败时保留旧快照不阻断构建；数据有变化时随版本号变更在同一 commit 推送。
 
 > **Copilot 输出预留（#163）：** 当目录及覆盖项解析出的输出上限达到或超过整个上下文窗口（如 `kimi-k3.1-pro`）时，Copilot 会预留全部窗口，导致请求尚未发出就因没有输入空间而失败。扩展仅对这类配置将输出上限降到 65,536 与窗口一半（向下取整）中的较小值，模型声明和推理请求使用同一上限，实际上下文窗口不变。该值是扩展的兼容性限制，不代表上游模型的最大输出能力。
