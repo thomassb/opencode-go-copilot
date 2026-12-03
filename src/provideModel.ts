@@ -16,7 +16,12 @@ import {
     getCatalogProviderModelIds,
     registerProviderModelEntries,
 } from "./modelsDev";
-import { buildCatalogModelInfo, isModelDeprecated } from "./catalogModels";
+import {
+    buildCatalogModelInfo,
+    getModelTier,
+    isModelDeprecated,
+    MODEL_TIER_ORDER,
+} from "./catalogModels";
 import { delay } from "./utils";
 
 const GO_PROVIDER_ID = "opencode-go";
@@ -39,6 +44,11 @@ let cachedDiscoveredInfos: LanguageModelChatInformation[] | null = null;
  * filtered out (this also drops stale/dirty IDs the API may return, e.g. ones
  * absent from both the catalog and the live response). When the API is
  * unreachable, the full catalog list is returned.
+ *
+ * IDs listed in `piiaiproxy.extraModels` bypass both filters, so a model the
+ * server accepts but does not advertise (or that models.dev has not published
+ * yet) can still be selected. Its metadata resolves through the normal catalog
+ * chain (provider entry → global entry → defaults).
  */
 async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageModelChatInformation[] | null> {
     // The catalog governs model behaviour (apiMode, thinking, vision, context
@@ -85,6 +95,21 @@ async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageMo
         availableIds = catalogIds.filter((id) => apiModelIds.has(id));
     }
 
+    // User-pinned extra models are always selectable, even when neither the
+    // catalog nor the live API lists them.
+    const extraIds = (config.get<string[]>("piiaiproxy.extraModels", []) ?? [])
+        .map((id) => String(id).trim())
+        .filter(Boolean);
+    if (extraIds.length > 0) {
+        availableIds = [...new Set([...availableIds, ...extraIds])];
+    }
+
+    // Group paid models first, then free models. Stable sort keeps the
+    // catalog/API order inside each tier.
+    availableIds = [...availableIds].sort(
+        (a, b) => MODEL_TIER_ORDER[getModelTier(a)] - MODEL_TIER_ORDER[getModelTier(b)]
+    );
+
     // Drop deprecated models from the picker unless the user opts in to see them
     const showDeprecated = vscode.workspace.getConfiguration().get<boolean>("piiaiproxy.showDeprecatedModels", false);
     const infos = availableIds
@@ -95,6 +120,7 @@ async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageMo
         action: "catalog_loaded",
         catalogCount: catalogIds.length,
         apiCount: apiModelIds?.size ?? 0,
+        extraCount: extraIds.length,
         availableCount: infos.length,
         ids: infos.map((i) => i.id).join(", "),
     });

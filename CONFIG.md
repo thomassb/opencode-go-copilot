@@ -28,6 +28,7 @@ Available in `settings.json`:
 | `piiaiproxy.modelPresets` | built-in presets | Preset definitions (`id`, `label`, optional `temperature` / `top_p`; omit temperature to send no parameter). |
 | `piiaiproxy.enableAutoModelDiscovery` | `true` | Filter the model picker to models available on the API, and add chat models served by the API but not yet in the models.dev catalog (using the API's own protocol/limit/reasoning metadata). |
 | `piiaiproxy.showDeprecatedModels` | `false` | Show models marked as deprecated in the models.dev catalog. |
+| `piiaiproxy.extraModels` | `[]` | Extra model IDs to always show in the picker, even when the API `/models` response and the models.dev catalog omit them (e.g. externally enabled models). Metadata still resolves from the catalog when available. |
 | `piiaiproxy.modelsDevUpdateInterval` | `60000` | Cache TTL (ms) for checking model updates. Minimum 30000. |
 | `piiaiproxy.enableThirdPartyTokenIndicator` | `true` | Show the advanced token indicator in the status bar tooltip. |
 | `piiaiproxy.showUsageInTooltip` | `true` | Show the OpenCode Go plan usage section in the status bar tooltip. |

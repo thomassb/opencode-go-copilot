@@ -60,6 +60,10 @@
 > Go 服务商当前收录模型包括但不限于：`glm-5/5.1/5.2/5.3/5.3-flash`、`kimi-k3/k2.5/k2.6/k2.7-code`、`deepseek-v4-pro/flash`、`mimo-v2-pro/omni/v2.5-pro/v2.5`、`minimax-m3/m2.7/m2.5`、`qwen3.5/3.6/3.7-plus`、`qwen3.7-max`、`qwen3.8-max`、`gpt-5.6-luna`、`gpt-6.1-sol`、`grok-4.5`、`claude-haiku-5-5`、`hy3`、`gemini-4-argon-contributor` 等。实际显示取决于目录收录、API 可用性与 API 补充发现（外部启用的模型无需等待目录收录即可显示）。
 > 兜底快照：`src/hardcodedModelList.ts` 内置 2026-10-18 的官方目录快照，含 opencode-go（32 个）的**完整模型元数据**（limit、cost、reasoning_options、attachment、modalities 等），仅作官方目录与镜像均不可达时的最后防线。发布构建（`.github/workflows/release.yml`）会先运行 `scripts/update-hardcoded-catalog.mjs` 自动刷新该快照（拉取官方目录 → 提取服务商 → 重写文件），失败时保留旧快照不阻断构建；数据有变化时随版本号变更在同一 commit 推送。
 
+> **模型选择器分组：** `getModelTier()` 按 `-free` 命名把模型分为 `paid` / `free` 两档，`provideModel.ts` 使用 `MODEL_TIER_ORDER` 将付费模型排在免费模型之前（同档内保持目录/API 顺序）。`buildCatalogModelInfo()` 在 `detail` 中显示 `Paid`/`Free` 徽标，并尽力声明 `category`（`Paid models` / `Free models` + 顺序）。VS Code 的稳定 provider API 不提供任意间隔行；支持 `category` 的版本会显示分区标题，其他版本仍通过档位徽标和 paid-first 排序区分。
+
+> **手动补充模型（`piiaiproxy.extraModels`）：** 若模型由其上游接受、但既不收录于 models.dev 的 `opencode-go` 段、也不出现在 `/zen/go/v1/models` 响应中（例如只在 OpenCode 客户端配置里作为外部 provider 启用的模型），可在该字符串数组中填入精确模型 ID。这些 ID 绕过目录与 API 可用性过滤直接进入选择器，元数据仍按「provider 条目 → 全局条目 → 保守默认值」解析，`MODEL_OVERRIDES` 可修正协议等目录无法表达的字段。
+
 > **Copilot 输出预留（#163）：** 当目录及覆盖项解析出的输出上限达到或超过整个上下文窗口（如 `kimi-k3.1-pro`）时，Copilot 会预留全部窗口，导致请求尚未发出就因没有输入空间而失败。扩展仅对这类配置将输出上限降到 65,536 与窗口一半（向下取整）中的较小值，模型声明和推理请求使用同一上限，实际上下文窗口不变。该值是扩展的兼容性限制，不代表上游模型的最大输出能力。
 
 #### 思考强度自动推导（`reasoning_options`）

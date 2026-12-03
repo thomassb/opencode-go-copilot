@@ -53,6 +53,12 @@ const zhCN: Record<string, string> = {
 	"The connection was closed by the server. The generation took too long. Please try again or request shorter content.":
 		"服务端连接被关闭，生成内容过长时间过长。请重试或请求较短的内容。",
 
+	// model picker tiers
+	"Free": "免费",
+	"Paid": "付费",
+	"Free models": "免费模型",
+	"Paid models": "付费模型",
+
 	// reasoning effort labels (keys are English fallback text)
 	"Disabled": "禁用思考",
 	"Adaptive": "自动",

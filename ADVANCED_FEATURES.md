@@ -51,6 +51,8 @@ You can configure the vision model and whether to enable thinking when describin
 The model list is driven by the [models.dev](https://models.dev) catalogue. Protocol, context length, vision, reasoning options and endpoints are resolved automatically from adapter metadata, so new models appear without an extension update. When auto discovery is enabled, chat models served by the API but not yet published in the catalogue — including externally enabled models — are added automatically using the API's own metadata (protocol endpoint, limits, reasoning capabilities); catalogue entries still win for the same model ID.
 
 - `piiaiproxy.enableAutoModelDiscovery` (default `true`) filters the picker to models actually available on the API and adds API-served models missing from the catalogue; disable it to list every catalogue model only.
+- The picker groups paid models first, then free models. Each row shows a `Paid`/`Free` badge; VS Code builds that support model categories may also render the groups as sections. The stable provider API does not expose custom separator rows.
+- `piiaiproxy.extraModels` (default `[]`) forces extra model IDs into the picker even when neither the API `/models` response nor the models.dev catalogue lists them. Use the exact upstream ID, e.g. `gpt-6.1-sol`. This does not make an unavailable model work — the API must still accept the request.
 - `piiaiproxy.showDeprecatedModels` (default `false`) reveals models marked as deprecated in the catalogue.
 - `piiaiproxy.modelsDevUpdateInterval` (default `60000` ms) sets how often model updates are checked.
 - Run `OpenCodeGo: Update OpenCode Go Model List (forced)` to refresh the list manually.

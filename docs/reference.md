@@ -71,7 +71,7 @@ src/
 | --- | --- | --- |
 | `extension.ts` | ~350 | 扩展激活/停用，注册 Provider 和 10 条命令，首次安装欢迎页引导 |
 | `provider.ts` | ~1150 | 实现 `LanguageModelChatProvider`，处理聊天请求全流程及图片代理多轮循环处理 |
-| `catalogModels.ts` | ~200 | 统一模型解析/构建层：`ModelMeta` 合并链（`MODEL_OVERRIDES` > 目录条目 > 默认值）、`buildCatalogModelInfo()`、`getCatalogModelConfig()`，`ProviderId` 当前仅 `opencode-go` |
+| `catalogModels.ts` | ~240 | 统一模型解析/构建层：`ModelMeta` 合并链（`MODEL_OVERRIDES` > 目录条目 > 默认值）、`buildCatalogModelInfo()`（含 Free/Paid 档位徽标与 `category` 分组元数据）、`getModelTier()`、`MODEL_TIER_ORDER`、`getCatalogModelConfig()`，`ProviderId` 当前仅 `opencode-go` |
 | `hardcodedModelList.ts` | ~1540 | 硬编码兜底目录快照：opencode-go（32 个）模型的完整元数据（2026-10-18），官方目录与镜像均不可达时作为最后防线，与运行时 JSON 相同方式断言为 `HardcodedCatalogData` |
 | `modelOverrides.ts` | ~65 | 每模型覆盖表 `MODEL_OVERRIDES`（全部可选字段）+ `ModelMetaOverride` 类型；仅维护 models.dev 无法表达或表达错误的内容（Anthropic/Google apiMode、adaptive、`reasoning_split`、Gemini 思考常开、GPT Luna 不支持 temperature、GLM-5.3 与 Beam Free 不支持 thinking 字段等） |
 | `temperaturePreset.ts` | ~55 | `applyTemperaturePreset()`：按当前预设决定发送的 temperature/top_p；`default` 档位两者都不发送，`supportsTemperature=false` 的模型一律不发送；由 `scripts/test-temperature-preset.mjs` 验证 |
@@ -217,7 +217,15 @@ src/
 
 #### `buildCatalogModelInfo(providerId, modelId): LanguageModelChatInformation`
 
-构建模型选择器条目。同时声明三个窗口相关字段：`maxInputTokens`（解析后的上下文长度）、`maxOutputTokens`（`resolveModelMeta()` 得出的有效输出上限）与 `maxContextWindowTokens`（同样取解析后的上下文长度，表示「输入 + 输出」的总窗口）。VS Code 1.139 起模型卡片的「Max context」优先使用 `maxContextWindowTokens`，缺失时才退回 `maxInputTokens + maxOutputTokens`；不声明该字段会把 1M 窗口模型（1M 输入 + 384K 输出）显示成 1.3M（issue #149）。旧版 VS Code 忽略该字段，行为不变。模型名为目录显示名（deprecated 模型额外前缀 `[Depr]`），tooltip 使用服务商 detail 文本。推理强度枚举由 `buildReasoningEnum()` 生成：`disabled` 档在前、`none`/`disabled` effort 值归一为 `禁用思考` 档（已由 `resolveFromCatalog` 过滤，避免重复档）；`defaultReasoningEffort` 不在枚举内时回退到最高档（如 adaptive 模型的 `enabled` → `adaptive`）。当模型为 Responses 原生协议且未声明关闭档位（`supportsDisablingReasoning=false`）时不注入 `disabled` 档；当请求体不支持 `thinking` 字段（`supportsThinkingParam=false`，如 glm-5.3/glm-5.3-flash）时同样不注入 `disabled` 档，避免用户选择无效的禁用项。
+构建模型选择器条目。同时声明三个窗口相关字段：`maxInputTokens`（解析后的上下文长度）、`maxOutputTokens`（`resolveModelMeta()` 得出的有效输出上限）与 `maxContextWindowTokens`（同样取解析后的上下文长度，表示「输入 + 输出」的总窗口）。VS Code 1.139 起模型卡片的「Max context」优先使用 `maxContextWindowTokens`，缺失时才退回 `maxInputTokens + maxOutputTokens`；不声明该字段会把 1M 窗口模型（1M 输入 + 384K 输出）显示成 1.3M（issue #149）。旧版 VS Code 忽略该字段，行为不变。模型名为目录显示名（deprecated 模型额外前缀 `[Depr]`）；`detail` 显示 `Free`/`Paid` 档位徽标，tooltip 为「服务商 detail — 档位」。同时声明 `category`（`Free models`/`Paid models` + `MODEL_TIER_ORDER`）作为分区标题的尽力而为字段：支持该字段的 VS Code 版本会按档位分组，稳定版本忽略它但仍显示 `detail` 徽标并按 `provideModel.ts` 的 paid-first 顺序排列。推理强度枚举由 `buildReasoningEnum()` 生成：`disabled` 档在前、`none`/`disabled` effort 值归一为 `禁用思考` 档（已由 `resolveFromCatalog` 过滤，避免重复档）；`defaultReasoningEffort` 不在枚举内时回退到最高档（如 adaptive 模型的 `enabled` → `adaptive`）。当模型为 Responses 原生协议且未声明关闭档位（`supportsDisablingReasoning=false`）时不注入 `disabled` 档；当请求体不支持 `thinking` 字段（`supportsThinkingParam=false`，如 glm-5.3/glm-5.3-flash）时同样不注入 `disabled` 档，避免用户选择无效的禁用项。
+
+#### `getModelTier(modelId): "free" | "paid"`
+
+按 OpenCode Go 的命名约定划分选择器档位：ID 命中 `-free`（含 `-free` 后缀，如 `beam-free`、`hy4-flash-free`）返回 `"free"`，其余返回 `"paid"`。由 `scripts/test-provider-model-contract.mjs` 验证。
+
+#### `MODEL_TIER_ORDER: Record<ModelTier, number>`
+
+选择器档位顺序：`paid` 为 0、`free` 为 1，数值越小越靠前；`provideModel.ts` 用它把付费模型排在免费模型之前（同档内保持目录/API 顺序）。
 
 #### `getCatalogModelConfig(modelId): OpenCodeGoModelItem`
 
@@ -534,11 +542,11 @@ API 实现的抽象基类。
 
 #### `prepareLanguageModelChatInformation(options, _token, _secrets): Promise<LanguageModelChatInformation[]>`
 
-获取模型信息列表。模型列表以 `models.dev` 目录为主：`runCatalogPass()` 以 catalog 的 `opencode-go` provider 全量模型构建列表。自动发现开启时，先拉取 API `/models` 完整条目并把目录未收录的聊天模型注册为补充条目（使用 API 声明的协议、limit、reasoning、modalities 等元数据），再按 API 列表过滤可用性；目录条目与 API 补充条目中同一 ID 以目录为准。API 不可用时显示目录全量。刷新频率由 `piiaiproxy.modelsDevUpdateInterval` 控制（默认 1 分钟）：该值充当限速器，去重 VS Code 启动时多个并发 `activate()` 调用产生的刷新，同时保证每次激活与超过间隔的模型选择器打开都会刷新。目录不可用（加载失败且无缓存）时返回空列表，待下次拉取恢复。扩展每次激活时由 `extension.ts` 非阻塞调用本函数预热刷新。
+获取模型信息列表。模型列表以 `models.dev` 目录为主：`runCatalogPass()` 以 catalog 的 `opencode-go` provider 全量模型构建列表。自动发现开启时，先拉取 API `/models` 完整条目并把目录未收录的聊天模型注册为补充条目（使用 API 声明的协议、limit、reasoning、modalities 等元数据），再按 API 列表过滤可用性；目录条目与 API 补充条目中同一 ID 以目录为准。`piiaiproxy.extraModels` 中的 ID 在此过滤之后并入，因此不受 API 可用性影响。API 不可用时显示目录全量。刷新频率由 `piiaiproxy.modelsDevUpdateInterval` 控制（默认 1 分钟）：该值充当限速器，去重 VS Code 启动时多个并发 `activate()` 调用产生的刷新，同时保证每次激活与超过间隔的模型选择器打开都会刷新。目录不可用（加载失败且无缓存）时返回空列表，待下次拉取恢复。扩展每次激活时由 `extension.ts` 非阻塞调用本函数预热刷新。
 
 #### `runCatalogPass(secrets): Promise<LanguageModelChatInformation[] | null>`
 
-目录加载失败时返回 null（保持旧缓存）；否则注册 API 补充模型、构建 Go 模型列表并记录 `models.discovery` 日志（含 `catalogCount` / `apiCount` / `availableCount`）。
+目录加载失败时返回 null（保持旧缓存）；否则注册 API 补充模型、合并 `piiaiproxy.extraModels` 中用户强制加入的模型 ID（绕过目录与 API 可用性过滤，元数据仍走目录解析链）、按付费优先/免费在后排序（`MODEL_TIER_ORDER`，同档保持目录/API 顺序）、构建 Go 模型列表并记录 `models.discovery` 日志（含 `catalogCount` / `apiCount` / `extraCount` / `availableCount`）。`extraModels` 用于 API 可用但未在 `/models` 响应当中列出的模型（例如在 OpenCode 侧外部启用的 `gpt-6.1-sol`）。
 
 #### `resetAutoDiscoveryState(): void`
 

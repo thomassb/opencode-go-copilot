@@ -240,6 +240,28 @@ export function isModelDeprecated(providerId: ProviderId, modelId: string): bool
     return resolveModelMeta(providerId, modelId).status === "deprecated";
 }
 
+/** Picker grouping tier for a model. */
+export type ModelTier = "free" | "paid";
+
+/**
+ * Picker order for each tier. Lower values appear higher in the model picker.
+ * Paid models stay first because they are the primary set; free models are
+ * grouped together below them.
+ */
+export const MODEL_TIER_ORDER: Record<ModelTier, number> = {
+    paid: 0,
+    free: 1,
+};
+
+/**
+ * Classify a model as free or paid for picker grouping.
+ * OpenCode Go names free models with a `-free` suffix (e.g. `beam-free`,
+ * `hy4-flash-free`); everything else is treated as paid.
+ */
+export function getModelTier(modelId: string): ModelTier {
+    return /(?:^|-)free(?:$|[-.])/i.test(modelId) ? "free" : "paid";
+}
+
 /**
  * Build a LanguageModelChatInformation entry (model picker) for a model.
  */
@@ -249,14 +271,24 @@ export function buildCatalogModelInfo(providerId: ProviderId, modelId: string): 
     // Deprecated models keep a visible marker when shown (opt-in setting)
     const deprecatedPrefix = meta.status === "deprecated" ? l10n("[Depr] ") : "";
     const name = `${deprecatedPrefix}${meta.displayName}`;
-    const tooltip = label.detail;
+    const tier = getModelTier(modelId);
+    const tierLabel = tier === "free" ? l10n("Free") : l10n("Paid");
+    const categoryLabel = tier === "free" ? l10n("Free models") : l10n("Paid models");
+    const tooltip = `${label.detail} — ${tierLabel}`;
     const { enumValues, enumItemLabels, enumDescriptions, defaultEffort } = buildReasoningEnum(meta);
 
     return {
         id: modelId,
         name,
-        detail: label.detail,
+        // Free/paid badge rendered next to the model name. This is the stable
+        // way to distinguish tiers; VS Code does not expose arbitrary separator
+        // rows to language model providers.
+        detail: tierLabel,
         tooltip,
+        // Best-effort section header for VS Code builds that honor the
+        // category field; builds that do not still show the detail badge and
+        // the paid-before-free ordering.
+        category: { label: categoryLabel, order: MODEL_TIER_ORDER[tier] },
         family: label.family,
         version: "1.0.0",
         maxInputTokens: meta.contextLength,
